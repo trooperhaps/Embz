@@ -1,0 +1,282 @@
+{
+  "project_title": "EMBZ Hyper-Arcade 13-Level Scroll Odyssey (World-Class Interactive HDR Storefront)",
+  "emotional_archetype": "Electric Cyberpunk / High-Contrast Japanese Neo-Tokyo Tactical Atelier (Fusion of Berlin Brutalism, Harajuku Streetwear, and Arcade Coin-Op Rhythm Action)",
+  "theme": "Dark HDR Tactical with dynamic glowing neon highlights (--accent: #FF3B30, --volt: #00F0FF, --gold: #FFB800, --acid: #10B981, base: #08080A)",
+  "philosophy": {
+    "vision": "Transform the storefront from 4 flat levels into an electrifying 13-stage scroll-driven playable arcade experience. Each level is an interactive rhythmic encounter combining tactile mechanics, real store catalog data, WebAudio beat synergy, and reward unlocking.",
+    "anti_ai_principles": [
+      "No generic centered card grids. Use asymmetrical tetris spans, split-screen cockpit HUDs, and mechanical scanlines.",
+      "No fake mock products or invented prices. If drops or lookbooks are not scheduled in admin, present atmospheric teaser vaults with countdowns and audio interaction.",
+      "Every single scroll level has a distinct interactive mechanic, tactile sound trigger, and dynamic XP score contribution.",
+      "Strict hierarchy: Headlines max text-6xl (fluid scale), overlines tiny + wide tracking, high-contrast borders and tactical scanlines."
+    ]
+  },
+  "typography": {
+    "display": "'Anton', 'Chivo', sans-serif (Max scale text-5xl to text-6xl, tracking-tight, uppercase)",
+    "heading": "'Chivo', sans-serif (Weights 700, 900, tactical uppercase)",
+    "mono": "'JetBrains Mono', monospace (Weights 400, 500, 700 for labels, telemetry, XP, code)",
+    "banned_fonts": ["Inter for headings", "Roboto", "Open Sans", "Space Grotesk for dashboards"],
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl font-black uppercase tracking-tight leading-none",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl font-extrabold uppercase tracking-tight",
+      "h3": "text-xl sm:text-2xl font-bold uppercase",
+      "h4": "text-lg sm:text-xl font-bold",
+      "body": "text-sm sm:text-base leading-relaxed text-zinc-300 font-mono",
+      "telemetry": "text-[10px] sm:text-xs tracking-[0.3em] uppercase text-zinc-400 font-mono"
+    }
+  },
+  "palette": {
+    "bg_void": "#08080A",
+    "bg_subtle": "#111114",
+    "card_tactical": "#15151A",
+    "line_border": "#262630",
+    "ink_bright": "#F5F5F7",
+    "ink_dim": "#A1A1AA",
+    "ink_muted": "#71717A",
+    "accent_flame": "#FF3B30",
+    "volt_cyan": "#00F0FF",
+    "gold_trophy": "#FFB800",
+    "acid_emerald": "#10B981",
+    "hdr_glow_accent": "rgba(255, 59, 48, 0.45)",
+    "hdr_glow_volt": "rgba(0, 240, 255, 0.4)"
+  },
+  "the_13_levels": [
+    {
+      "level": 1,
+      "num": "01",
+      "key": "l1_streets",
+      "anchor": "hero-section",
+      "name": "The Streets",
+      "subtitle": "Boot Sequence & Spatial Ignition",
+      "rhythm_bpm": "90 BPM (Atmospheric low-end pulse)",
+      "mechanic": "Parallax mouse-reactive street perspective, dynamic boot diagnostics, live visitor telemetry counter, and audio igniter trigger. Scroll-down velocity drives subtle speed trails.",
+      "tech_stack": "Framer Motion 2D transforms + Canvas particle field + WebAudio 440Hz pulse",
+      "xp_awarded": 150,
+      "data_testid": "level-01-streets"
+    },
+    {
+      "level": 2,
+      "num": "02",
+      "key": "l2_gear_vault",
+      "anchor": "shop",
+      "name": "The Drop (Gear Vault)",
+      "subtitle": "Atelier Armor & Tactical Fit Selection",
+      "rhythm_bpm": "110 BPM (Sharp, clicking beat)",
+      "mechanic": "Live inventory grid with real product fetching (no mocks), category filter switches with haptic mechanical audio clicks, Quick-Inspect modal drawer, and real-time inventory badge status.",
+      "tech_stack": "React state + Tailwind CSS grid + Framer Motion layoutId transitions",
+      "xp_awarded": 250,
+      "data_testid": "level-02-gear-vault"
+    },
+    {
+      "level": 3,
+      "num": "03",
+      "key": "l3_beat_sequencer",
+      "anchor": "beat-lab",
+      "name": "Beat Sequencer 808",
+      "subtitle": "Street Rhythm Pattern Matrix",
+      "rhythm_bpm": "128 BPM (Player controllable step-sequencer)",
+      "mechanic": "Interactive 16-step 4-track WebAudio drum machine (Kick, Snare, Hi-Hat, Cyber Blip). Users toggle step pads live with glowing volt/accent visualizers, synced with store scroll rhythm.",
+      "tech_stack": "WebAudio Oscillator & Noise Buffer synthesis + requestAnimationFrame playback loop",
+      "xp_awarded": 300,
+      "data_testid": "level-03-beat-sequencer"
+    },
+    {
+      "level": 4,
+      "num": "04",
+      "key": "l4_color_lab",
+      "anchor": "color-lab",
+      "name": "Chroma / Fit Lab",
+      "subtitle": "Tactical Garment Colorways & Spec Sheet",
+      "rhythm_bpm": "100 BPM (Fluid ambient sweep)",
+      "mechanic": "Interactive garment previewer allowing users to swap palette dyes (Obsidian Void, Volt Cyan, Acid Blaze, Tokyo Gold) and print locations (Chest, Back, Sleeve) with real-time SVG schematic updates.",
+      "tech_stack": "SVG filter manipulation + CSS custom properties + Framer Motion spring sliders",
+      "xp_awarded": 250,
+      "data_testid": "level-04-color-lab"
+    },
+    {
+      "level": 5,
+      "num": "05",
+      "key": "l5_reflex_arcade",
+      "anchor": "reflex-arcade",
+      "name": "Reflex Strike",
+      "subtitle": "15-Second Precision Target Mini-Game",
+      "rhythm_bpm": "140 BPM (Adrenaline rush)",
+      "mechanic": "Speed click target mini-game. Neon glitch targets spawn across a 3x3 tactical radar grid. Hitting targets builds combo multipliers and rewards bonus XP to the player HUD.",
+      "tech_stack": "Canvas / SVG interactive hit-zones + sound FX synthesis + local highscore tracker",
+      "xp_awarded": 400,
+      "data_testid": "level-05-reflex-arcade"
+    },
+    {
+      "level": 6,
+      "num": "06",
+      "key": "l6_lookbook_lens",
+      "anchor": "lookbook",
+      "name": "Night Runway Lens",
+      "subtitle": "Lookbook Visual Archive & Zoom Pan",
+      "rhythm_bpm": "95 BPM (Lo-Fi Downtempo)",
+      "mechanic": "Horizontal draggable / snap lookbook carousel featuring editorial night shots and admin AI-generated lookbooks. Features interactive loupe magnification and garment tech specs on hover.",
+      "tech_stack": "Framer Motion drag gestures + CSS clip-path loupe zoom",
+      "xp_awarded": 200,
+      "data_testid": "level-06-lookbook-lens"
+    },
+    {
+      "level": 7,
+      "num": "07",
+      "key": "l7_the_code",
+      "anchor": "manifesto",
+      "name": "The Code (Manifesto)",
+      "subtitle": "Subversive Street Philosophy Marquee",
+      "rhythm_bpm": "120 BPM (Hypnotic linear drive)",
+      "mechanic": "Dual-counter kinetic marquee tracks with interactive mouse scrub velocity: moving cursor horizontally accelerates or reverses marquee words. Click manifesto terms to reveal secret lore nodes.",
+      "tech_stack": "CSS keyframe animations + mousemove delta tracking",
+      "xp_awarded": 200,
+      "data_testid": "level-07-manifesto"
+    },
+    {
+      "level": 8,
+      "num": "08",
+      "key": "l8_drop_radar",
+      "anchor": "drop-radar",
+      "name": "Drop Radar & Countdown",
+      "subtitle": "Live Drops Telemetry & Release Clock",
+      "rhythm_bpm": "100 BPM (Radar sweep beep every 1.5s)",
+      "mechanic": "Next drop countdown clock connecting to real scheduled drops from store settings. If no drop is active, triggers a radar pulse showing 'Next Vault Window in Calculation' with VIP reserve button.",
+      "tech_stack": "Real-time countdown intervals + rotating Canvas radar blip line",
+      "xp_awarded": 250,
+      "data_testid": "level-08-drop-radar"
+    },
+    {
+      "level": 9,
+      "num": "09",
+      "key": "l9_sound_vault",
+      "anchor": "sound-vault",
+      "name": "Sound Vault (Audio Frequency)",
+      "subtitle": "Sub-Bass & Synth Frequency Modulator",
+      "rhythm_bpm": "User-tuned (Filter cutoff sweep 200Hz - 8000Hz)",
+      "mechanic": "XY touchpad controller that modulates pitch and resonance of the ambient audio drone. Features real-time visual oscilloscope canvas rendering live sine waveforms.",
+      "tech_stack": "WebAudio BiquadFilterNode + AnalyserNode + HTML5 Canvas waveform renderer",
+      "xp_awarded": 300,
+      "data_testid": "level-09-sound-vault"
+    },
+    {
+      "level": 10,
+      "num": "10",
+      "key": "l10_atelier_specs",
+      "anchor": "atelier-specs",
+      "name": "Tech Pack Blueprint",
+      "subtitle": "480 GSM French Terry Material Decomposition",
+      "rhythm_bpm": "80 BPM (Mechanical engineering ticks)",
+      "mechanic": "Exploded garment wireframe blueprint with interactive hotspot pins (Bar-tack stitching, Heavyweight ribbing, Concealed pocket, Acid-washed pigment). Clicking hotpins unveils atelier construction notes.",
+      "tech_stack": "SVG interactive vector pins + Framer Motion tooltip popovers",
+      "xp_awarded": 250,
+      "data_testid": "level-10-atelier-specs"
+    },
+    {
+      "level": 11,
+      "num": "11",
+      "key": "l11_boss_drop_alert",
+      "anchor": "drop-alert",
+      "name": "Boss Level: Drop Alert",
+      "subtitle": "SMS & Email Access Terminal",
+      "rhythm_bpm": "135 BPM (Intense boss encounter pulse)",
+      "mechanic": "Cyber terminal form where visitors input contact details to defeat the boss gate, unlocking instant priority drop SMS notifications and secret clearance status.",
+      "tech_stack": "Tailwind input form + API integration (/marketing/subscriber) + glitch response animations",
+      "xp_awarded": 500,
+      "data_testid": "level-11-boss-drop-alert"
+    },
+    {
+      "level": 12,
+      "num": "12",
+      "key": "l12_boss_reward",
+      "anchor": "boss-reward",
+      "name": "Boss Vault Loot",
+      "subtitle": "10% Discount Key Decryption & Claim",
+      "rhythm_bpm": "Victorious fanfare chime",
+      "mechanic": "Interactive cipher decoder: users click to decrypt a unique store discount code. Features one-click auto-copy to clipboard and direct checkout cart application.",
+      "tech_stack": "Matrix text decryption effect + API /game/claim voucher injection",
+      "xp_awarded": 500,
+      "data_testid": "level-12-boss-reward"
+    },
+    {
+      "level": 13,
+      "num": "13",
+      "key": "l13_hall_of_fame",
+      "anchor": "hall-of-fame",
+      "name": "Hall of Fame",
+      "subtitle": "Global Arcade Leaderboard & Final Glory",
+      "rhythm_bpm": "90 BPM (End credits synthwave)",
+      "mechanic": "Global top 100 arcade leaderboard with live player score submission, badge showcase, and final arcade stats recap (XP total, levels cleared, audio mastery).",
+      "tech_stack": "API /game/scores + celebratory particle burst canvas",
+      "xp_awarded": 1000,
+      "data_testid": "level-13-hall-of-fame"
+    }
+  ],
+  "hud_enhancements": {
+    "minimap_levels": 13,
+    "xp_milestones": "Dynamic XP bar tracked through useScroll spring; reaches 100% at Level 13",
+    "audio_synthesizer": "Integrated WebAudio engine with blips, sequence kicks, sweep filters, and sound toggle",
+    "level_indicator": "Live scroll-spy updating HUD with current active level name (e.g. 'LVL 08 — DROP RADAR')",
+    "test_id_mapping": {
+      "hud_container": "game-hud",
+      "xp_bar": "hud-xp-bar",
+      "score_display": "hud-score",
+      "level_display": "hud-level",
+      "sound_toggle": "hud-sound-toggle",
+      "minimap": "hud-minimap"
+    }
+  },
+  "level_gate_transitions": {
+    "interstitials": "Interleaved LevelGate components with giant 45vw outlined numerals, 3D perspective floor grid with continuous movement, CRT scanline overlay, and cinematic HDR neon typography",
+    "contrast_strategy": "Rich void black backdrop with high-saturation neon strokes and text shadows. No blurry low-contrast gray-on-gray."
+  },
+  "image_urls": [
+    {
+      "category": "hero_background",
+      "url": "https://images.unsplash.com/photo-1601042879364-f3947d3f9c16?crop=entropy&cs=srgb&fm=jpg&q=80&w=1800",
+      "description": "Tokyo wet night street with neon reflections on tarmac"
+    },
+    {
+      "category": "level_gate_gear",
+      "url": "https://images.unsplash.com/photo-1519608487953-e999c86e7455?crop=entropy&cs=srgb&fm=jpg&q=80&w=1800",
+      "description": "Cyberpunk walkway night crowd with vivid magenta and cyan neon glow"
+    },
+    {
+      "category": "level_gate_cyber",
+      "url": "https://images.unsplash.com/photo-1599060052009-24d6d0b0161c?crop=entropy&cs=srgb&fm=jpg&q=80&w=1800",
+      "description": "Motorcycle rider navigating narrow cyberpunk alley"
+    },
+    {
+      "category": "lookbook_model_1",
+      "url": "https://images.unsplash.com/photo-1579883180654-695b7f038d4c?crop=entropy&cs=srgb&fm=jpg&q=80&w=1200",
+      "description": "Tactical black streetwear model sitting under dramatic sculpture lighting"
+    },
+    {
+      "category": "lookbook_model_2",
+      "url": "https://images.unsplash.com/photo-1510853851847-5c02796e8c8a?crop=entropy&cs=srgb&fm=jpg&q=80&w=1200",
+      "description": "Streetwear model standing outside glowing urban shop front"
+    },
+    {
+      "category": "lookbook_model_3",
+      "url": "https://images.unsplash.com/photo-1793383828151-c7ad7134c275?crop=entropy&cs=srgb&fm=jpg&q=80&w=1200",
+      "description": "Tactical bomber jacket model in high-contrast nighttime setting"
+    },
+    {
+      "category": "level_gate_boss",
+      "url": "https://images.unsplash.com/photo-1534214526114-0ea4d47b04f2?crop=entropy&cs=srgb&fm=jpg&q=80&w=1800",
+      "description": "Glowing red Tokyo lantern with atmospheric rain haze"
+    }
+  ],
+  "accessibility_and_motion": {
+    "reduced_motion": "All canvas animations, marquees, and scanlines must pause when prefers-reduced-motion is active. Framer motion transitions fall back to instant opacity swaps.",
+    "keyboard_navigation": "Interactive level components (beat sequencer, reflex arcade, loupe zoom) provide full tab index and enter/space controls.",
+    "mobile_optimization": "Touch-friendly hit targets (minimum 44px), collapsed HUD on ultra-narrow screens, swipable lookbook gestures."
+  },
+  "instructions_to_main_agent": [
+    "Update /app/frontend/src/context/GameContext.js with the full array of 13 LEVELS matching the defined keys, anchors, and names.",
+    "Refactor /app/frontend/src/pages/Storefront.jsx to arrange and render all 13 interactive levels sequentially with rhythmically paced LevelGates.",
+    "Create reusable interactive mini-components in /app/frontend/src/components/game/ for Level 3 (BeatSequencer), Level 4 (ChromaFitLab), Level 5 (ReflexArcade), Level 6 (LookbookLens), Level 8 (DropRadar), Level 9 (SoundVault), and Level 10 (AtelierSpecs).",
+    "Keep existing levels intact: Level 1 (Hero), Level 2 (Shop Current Pieces with real API products), Level 7 (Manifesto marquee), Level 11 (DropAlert), Level 12 (BossReward), Level 13 (HallOfFame).",
+    "Ensure every level dispatches XP via awardXP() from GameContext so the HUD score and achievement toasts fire enthusiastically as the user scrolls and plays.",
+    "Never introduce fake mock products or hardcoded fake prices; retrieve actual products via the existing /products endpoint and render VaultEmpty gracefully if zero products exist."
+  ]
+}
