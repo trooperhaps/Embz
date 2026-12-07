@@ -25,3 +25,34 @@ do not fake them to bypass preview safeguards.
 The backend can import and serve liveness without secrets; readiness and DB
 routes require MongoDB. Use an isolated empty/synthetic database for Preview,
 and keep production data and administrator sessions out of it.
+
+
+### Optional open-weight admin assistant (Groq Free)
+
+Use a dedicated **Free**, unbilled Groq organization. Save its key as a server-only
+`GROQ_API_KEY`; set `EMBZ_FREE_ADMIN_AI=true` in the same deployment to activate.
+The fixed model is `openai/gpt-oss-120b`. Free limits are set by Groq; limit errors
+stop the request and never fall back to another model or provider. No billing
+should be enabled on the Groq organization.
+
+In this mode the authenticated AI Agent answers one text question at a time.
+It does not send the store snapshot, previous messages, brand files or attachments,
+does not save new chat history, and cannot apply product changes. Do not enter
+customer information or secrets in prompts. The mode does not configure image
+generation, scheduled jobs or a public chatbot. To revert, remove the feature
+flag and redeploy; existing settings and chat history are preserved.
+
+The product editor can preview replacement names and descriptions using only the
+three fields shown in the draft panel. Applying a suggestion fills the form, not
+the database. Save and publish remain separate operator decisions.
+
+### Optional admin artwork previews (Cloudflare Workers Free)
+
+In a **Workers Free** account, use the [Workers AI REST API token template](https://developers.cloudflare.com/workers-ai/get-started/rest-api/).
+Set `CLOUDFLARE_ACCOUNT_ID` and a server-only `CLOUDFLARE_WORKERS_AI_TOKEN`.
+Enable `EMBZ_FLUX_PREVIEWS=true` in a preview deployment first. Do not upgrade the account or enable prepaid credits.
+
+The admin tool uses FLUX.2 Klein 4B only when someone clicks Generate. It sends the brief and optionally one re-encoded image,
+caps requests at 20 per UTC day per database, and does not fall back to a paid model. Opening Admin sends no inference request.
+Generated files download locally and are not saved to the catalog or sent to suppliers. Use ChatGPT manually if needed.
+To disable, remove the feature flag and redeploy. No catalog or existing AI settings change.

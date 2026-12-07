@@ -75,3 +75,11 @@ The storefront does not require Emergent's development overlays. To use the
 optional visual editing tools on an Emergent development host where its packages
 are already installed, start CRA with `ENABLE_EMERGENT_DEV_TOOLS=true`. This
 does not inject an overlay or a third-party tracker into production builds.
+
+## Android sharing into EMBZ Design
+
+In Chrome open the target EMBZ deployment, install **EMBZ Design**, then share one file from Files or Gallery to **EMBZ Design**. The studio restores the share after admin sign-in. Alternatively open **Admin → AI Agent → Design artwork · FLUX → Add reference or brief**. Unsupported formats such as PDF or SVG can be exported to PNG/JPEG for artwork or TXT for a brief.
+
+JPG, PNG and WebP are artwork references; TXT, Markdown, CSV and JSON supply the first 1,200 characters of an editable brief. Maximum input 12 MB. Large images are resized locally. The share worker does not cache navigations or send the file anywhere. It stores only the latest received file in a dedicated on-device cache, rejects it after 15 minutes, and removes consumed files. The admin must press **Generate preview** before the brief and selected image go to FLUX. Nothing saves to the product catalogue or publishes automatically.
+
+Run intake tests with `node --test scripts/design-share.test.cjs` from this directory. The phone's share picker itself must be tested on an installed Android Chrome app.

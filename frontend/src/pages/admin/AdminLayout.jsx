@@ -1,26 +1,29 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Activity, Bot, Boxes, Rocket, Truck, ExternalLink, Gauge, LogOut, Megaphone, Plug, Settings, ShoppingCart } from "lucide-react";
 import { adminApi, getToken, setToken } from "@/lib/api";
+import { designShareId } from "@/lib/designShare";
 import { useStore } from "@/context/StoreContext";
 
 const NAV = [
-  ["", "Overview", Gauge], ["products", "Products", Boxes], ["orders", "Orders", ShoppingCart], ["fulfilment", "Fulfilment", Truck], ["drops", "Drops", Rocket], ["ai", "AI Agent", Bot],
+  ["", "Overview", Gauge], ["ai", "AI Design", Bot], ["products", "Products", Boxes], ["orders", "Orders", ShoppingCart], ["fulfilment", "Fulfilment", Truck], ["drops", "Drops", Rocket],
   ["marketing", "Marketing", Megaphone], ["integrations", "Integrations", Plug], ["settings", "Settings", Settings],
 ];
 
 export default function AdminLayout() {
   const nav = useNavigate();
+  const { pathname, hash } = useLocation();
+  const returnHash = pathname === "/admin/ai" && designShareId(hash) ? hash : "";
   const { settings } = useStore();
   const [ok, setOk] = useState(false);
   const [clock, setClock] = useState(new Date());
   useEffect(() => {
-    if (!getToken()) return nav("/admin/gate");
-    adminApi.get("/me").then(() => setOk(true)).catch(() => nav("/admin/gate"));
+    if (!getToken()) return nav("/admin/gate" + returnHash, { replace: true });
+    adminApi.get("/me").then(() => setOk(true)).catch(() => nav("/admin/gate" + returnHash, { replace: true }));
     const t = setInterval(() => setClock(new Date()), 1000);
     return () => clearInterval(t);
-  }, [nav]);
+  }, [nav, returnHash]);
   const logout = async () => { await adminApi.post("/logout").catch(() => {}); setToken(null); nav("/admin/gate"); };
   if (!ok) return <div className="flex min-h-screen items-center justify-center font-mono text-xs uppercase tracking-widest text-[var(--muted-ink)]">Verifying session…</div>;
 

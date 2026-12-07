@@ -1,3 +1,4 @@
+import { ArtworkPreview } from "@/components/admin/ArtworkPreview";
 import { useEffect, useState } from "react";
 import { Loader2, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
@@ -21,9 +22,40 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
   const [syncing, setSyncing] = useState(false);
   const [color, setColor] = useState({ name: "", hex: "#111111" });
   const [sizeIn, setSizeIn] = useState("");
+  const [freeAI, setFreeAI] = useState(false);
+  const [brief, setBrief] = useState("");
+  const [suggestion, setSuggestion] = useState(null);
+  const [drafting, setDrafting] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setFreeAI(false);
+    setBrief("");
+    setSuggestion(null);
+    adminApi.get("/ai/free-mode").then(({ data }) => {
+      if (active) setFreeAI(data.enabled === true);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [open, initial?.id]);
+
   const [brandCheck, brandDialog, lastCheck] = useBrandCheck();
   useEffect(() => { if (open) setF(initial ? toForm(initial) : blank(defaultSizes)); }, [open, initial, defaultSizes]);
   const up = (k, v) => setF((p) => ({ ...p, [k]: v }));
+
+  const requestListingDraft = async () => {
+    if (!f.name.trim() || !brief.trim()) return;
+    setSuggestion(null);
+    setDrafting(true);
+    try {
+      const { data } = await adminApi.post("/ai/listing-draft", {
+        name: f.name.trim().slice(0, 120),
+        description: f.description.trim().slice(0, 1600),
+        brief: brief.trim(),
+      });
+      setSuggestion(data);
+    } catch (e) { toast.error(errMsg(e)); }
+    finally { setDrafting(false); }
+  };
 
   const resync = async () => {
     setSyncing(true);
@@ -56,6 +88,7 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto border-[var(--line)] bg-[#0B0B0E]" data-testid="product-form-dialog">
         <DialogHeader><DialogTitle className="font-heading text-2xl font-black uppercase">Edit product</DialogTitle></DialogHeader>
         {brandDialog}
+        <ArtworkPreview />
         <div className="flex flex-wrap items-center justify-between gap-2 border border-[var(--volt)]/40 bg-[var(--volt)]/5 p-3 font-mono text-[11px] text-[var(--ink2)]" data-testid="product-form-source">
           <span>{f.source?.provider ? <>Designed in <b className="uppercase text-volt">{f.source.provider}</b> · images and variants come from there</> : "Not linked to a print store — import it from your print store to sell it"}</span>
           {f.source?.provider && f.source.provider !== "printdoors" && <Btn variant="ghost" onClick={resync} disabled={syncing} data-testid="product-form-resync">{syncing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Re-sync</Btn>}
@@ -63,6 +96,29 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2"><Field label="Name"><input className={inputCls} value={f.name} onChange={(e) => up("name", e.target.value)} data-testid="product-form-name-input" /></Field></div>
           <div className="sm:col-span-2"><Field label="Description"><textarea rows={4} className={inputCls} value={f.description} onChange={(e) => up("description", e.target.value)} data-testid="product-form-description-input" /></Field></div>
+          {freeAI && (
+            <section className="space-y-3 border border-[var(--line)] p-3 sm:col-span-2" aria-label="AI listing draft">
+              <Field label="Draft listing copy with AI" hint="Only this brief, the name and the description are sent to Groq. Don’t include private information.">
+                <textarea rows={2} maxLength={600} className={inputCls} value={brief}
+                  placeholder="Make it minimal and premium. Keep the facts the same."
+                  onChange={(e) => { setBrief(e.target.value); setSuggestion(null); }} />
+              </Field>
+              <Btn variant="ghost" disabled={drafting || !f.name.trim() || !brief.trim()} onClick={requestListingDraft}>
+                {drafting ? "Drafting…" : "Preview AI draft"}
+              </Btn>
+              {suggestion && (
+                <div className="space-y-2" aria-live="polite">
+                  <p className="font-mono text-sm">{suggestion.name}</p>
+                  <p className="whitespace-pre-wrap font-mono text-xs">{suggestion.description}</p>
+                  <Btn variant="ghost" onClick={() => {
+                    setF((current) => ({ ...current, name: suggestion.name, description: suggestion.description }));
+                    setSuggestion(null);
+                  }}>Use draft in form</Btn>
+                  <p className="font-mono text-xs text-[var(--ink2)]">Review and save the product separately. Nothing has changed yet.</p>
+                </div>
+              )}
+            </section>
+          )}
           <Field label="Price"><input type="number" step="0.01" className={inputCls} value={f.price} onChange={(e) => up("price", e.target.value)} data-testid="product-form-price-input" /></Field>
           <Field label="Compare-at price" hint="Optional, shows a strikethrough"><input type="number" step="0.01" className={inputCls} value={f.compare} onChange={(e) => up("compare", e.target.value)} data-testid="product-form-compare-input" /></Field>
           <Field label="Stock" hint={f.sizes.length ? "Total of all sizes — set stock per size below" : ""}>

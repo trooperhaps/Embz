@@ -53,7 +53,7 @@ function Chip({ a, onRemove, onRetry }) {
   );
 }
 
-export function ChatComposer({ busy, onSend, initial = "" }) {
+export function ChatComposer({ busy, onSend, initial = "", textOnly = false }) {
   const [text, setText] = useState(initial);
   const [items, setItems] = useState([]);
   const [drag, setDrag] = useState(false);
@@ -70,6 +70,7 @@ export function ChatComposer({ busy, onSend, initial = "" }) {
   };
 
   const add = (files) => {
+    if (textOnly) return;
     const list = [...files];
     setItems((cur) => {
       const room = MAX - cur.length;
@@ -98,7 +99,7 @@ export function ChatComposer({ busy, onSend, initial = "" }) {
 
   return (
     <div className={`relative border-t border-[var(--line)] p-3 transition-colors ${drag ? "bg-[var(--accent)]/10" : ""}`}
-      onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+      onDragOver={(e) => { e.preventDefault(); if (!textOnly) setDrag(true); }} onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }} data-testid="chat-composer">
       {drag && <div className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center border-2 border-dashed border-[var(--accent)] font-mono text-xs uppercase tracking-widest text-accent">Drop files to attach</div>}
       <AnimatePresence>{items.length > 0 && <motion.div className="mb-2 flex flex-wrap gap-2" data-testid="attachment-preview">
@@ -106,16 +107,16 @@ export function ChatComposer({ busy, onSend, initial = "" }) {
       </motion.div>}</AnimatePresence>
       {failed && <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-accent" data-testid="attachment-error-hint">Remove or retry the failed file(s) to send</p>}
       <div className="flex items-end gap-2">
-        <button type="button" onClick={() => input.current?.click()} title="Attach" disabled={items.length >= MAX}
+        {!textOnly && <button type="button" onClick={() => input.current?.click()} title="Attach" disabled={items.length >= MAX}
           className="group relative flex h-[52px] w-12 flex-shrink-0 items-center justify-center border border-[var(--line)] text-[var(--ink2)] transition-colors hover:border-[var(--accent)] hover:text-accent disabled:opacity-40" data-testid="chat-attach-button">
           <Paperclip size={17} />
           <span className="pointer-events-none absolute -top-7 left-0 whitespace-nowrap bg-white px-2 py-0.5 font-mono text-[10px] uppercase text-[#08080A] opacity-0 transition-opacity group-hover:opacity-100">Attach</span>
-        </button>
+        </button>}
         <input ref={input} type="file" multiple accept={ACCEPT} hidden onChange={(e) => { add(e.target.files); e.target.value = ""; }} data-testid="chat-file-input" />
         <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
           onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); add(f); } }}
-          placeholder="Command the store… drop or paste files to attach"
+          placeholder={textOnly ? "Ask the agent a question…" : "Command the store… drop or paste files to attach"}
           className="w-full flex-1 resize-none border border-[var(--line)] bg-[#0B0B0E] px-3 py-2.5 font-mono text-sm text-white outline-none placeholder:text-[var(--muted-ink)] focus:border-[var(--accent)]" data-testid="ai-chat-input" />
         <button onClick={send} disabled={busy || uploading || failed || (!text.trim() && !ready.length)} title={failed ? "Remove or retry failed files first" : "Send"}
           className="flex h-[52px] w-14 flex-shrink-0 items-center justify-center bg-accent text-[#08080A] transition-colors hover:bg-white disabled:opacity-40" data-testid="ai-chat-send-button">

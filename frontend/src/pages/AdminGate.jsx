@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Delete, ShieldCheck, Lock } from "lucide-react";
 import { api, errMsg, setToken } from "@/lib/api";
+
+import { designShareId } from "@/lib/designShare";
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
 
@@ -20,6 +22,8 @@ export default function AdminGate() {
   const [state, setState] = useState("idle");
   const [msg, setMsg] = useState("");
   const nav = useNavigate();
+  const { hash } = useLocation();
+  const afterLogin = designShareId(hash) ? "/admin/ai" + hash : "/admin";
   const busy = useRef(false);
 
   const submit = useCallback(async (c) => {
@@ -29,13 +33,13 @@ export default function AdminGate() {
       const { data } = await api.post("/admin/login", { code: c });
       setToken(data.token);
       setState("ok"); beep(880, 0.15);
-      setTimeout(() => nav("/admin"), 900);
+      setTimeout(() => nav(afterLogin, { replace: true }), 900);
     } catch (e) {
       setState("err"); setMsg(errMsg(e)); beep(140, 0.25);
       setTimeout(() => { setState("idle"); setCode(""); }, 600);
     }
     busy.current = false;
-  }, [nav]);
+  }, [nav, afterLogin]);
 
   const press = useCallback((k) => {
     if (state === "ok") return;
@@ -73,7 +77,7 @@ export default function AdminGate() {
         <div className="mb-8 grid grid-cols-6 gap-2" data-testid="admin-keypad-pin-display">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className={`flex h-14 items-center justify-center border font-display text-2xl transition-colors ${i < code.length ? "border-[var(--accent)] text-white" : "border-[var(--line)]"} ${state === "ok" ? "border-[var(--acid)] text-[var(--acid)]" : ""}`}>
-              <AnimatePresence>{i < code.length && <motion.span initial={{ scale: 0, rotate: -90 }} animate={{ scale: 1, rotate: 0 }}>{state === "ok" ? code[i] : "●"}</motion.span>}</AnimatePresence>
+              <AnimatePresence>{i < code.length && <motion.span initial={{ scale: 0, rotate: -90 }} animate={{ scale: 1, rotate: 0 }}>●</motion.span>}</AnimatePresence>
             </div>
           ))}
         </div>
