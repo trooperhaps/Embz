@@ -32,8 +32,8 @@ export function ProductCard({ p, index, big }) {
           <div className={`relative overflow-hidden ${big ? "aspect-[4/5] lg:aspect-auto lg:h-[640px]" : "aspect-[3/4]"}`}>
             {p.images?.[0] ? (
               <>
-                <img src={mediaUrl(p.images[0])} alt={p.name} className="hdr-img h-full w-full object-cover transition-transform duration-700 group-hover:scale-105" />
-                {p.images[1] && <img src={mediaUrl(p.images[1])} alt="" className="absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity duration-500 group-hover:opacity-100" />}
+                <img loading="lazy" decoding="async" src={mediaUrl(p.images[0])} alt={p.name} className="hdr-img h-full w-full object-cover transition-transform duration-700 group-hover:scale-105" />
+                {p.images[1] && <img loading="lazy" decoding="async" src={mediaUrl(p.images[1])} alt="" className="absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity duration-500 group-hover:opacity-100" />}
               </>
             ) : (
               <div className="grid-lines flex h-full items-center justify-center font-display text-5xl uppercase text-[var(--line)]">{p.name.slice(0, 2)}</div>

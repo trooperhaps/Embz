@@ -1,26 +1,45 @@
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
-import { useEffect } from "react";
+import { Component, Suspense, lazy, useEffect } from "react";
+import { MotionConfig, useReducedMotion } from "framer-motion";
 import { Toaster } from "@/components/ui/sonner";
 import { StoreProvider, useStore } from "@/context/StoreContext";
 import { GameProvider } from "@/context/GameContext";
 import { KineticCursor } from "@/components/store/KineticCursor";
 import { track } from "@/lib/api";
 import Storefront from "@/pages/Storefront";
-import ProductPage from "@/pages/ProductPage";
-import { PaymentSuccess, PaymentCancel } from "@/pages/PaymentResult";
-import AdminGate from "@/pages/AdminGate";
-import TrackOrder from "@/pages/TrackOrder";
-import LookbookPage from "@/pages/LookbookPage";
-import Drops from "@/pages/admin/Drops";
-import Fulfilment from "@/pages/admin/Fulfilment";
-import AdminLayout from "@/pages/admin/AdminLayout";
-import Overview from "@/pages/admin/Overview";
-import ProductsAdmin from "@/pages/admin/ProductsAdmin";
-import OrdersAdmin from "@/pages/admin/OrdersAdmin";
-import AIConsole from "@/pages/admin/AIConsole";
-import Marketing from "@/pages/admin/Marketing";
-import Integrations from "@/pages/admin/Integrations";
-import SettingsAdmin from "@/pages/admin/SettingsAdmin";
+
+const ProductPage = lazy(() => import("@/pages/ProductPage"));
+const PaymentSuccess = lazy(() => import("@/pages/PaymentResult").then((m) => ({ default: m.PaymentSuccess })));
+const PaymentCancel = lazy(() => import("@/pages/PaymentResult").then((m) => ({ default: m.PaymentCancel })));
+const AdminGate = lazy(() => import("@/pages/AdminGate"));
+const TrackOrder = lazy(() => import("@/pages/TrackOrder"));
+const LookbookPage = lazy(() => import("@/pages/LookbookPage"));
+const Drops = lazy(() => import("@/pages/admin/Drops"));
+const Fulfilment = lazy(() => import("@/pages/admin/Fulfilment"));
+const AdminLayout = lazy(() => import("@/pages/admin/AdminLayout"));
+const Overview = lazy(() => import("@/pages/admin/Overview"));
+const ProductsAdmin = lazy(() => import("@/pages/admin/ProductsAdmin"));
+const OrdersAdmin = lazy(() => import("@/pages/admin/OrdersAdmin"));
+const AIConsole = lazy(() => import("@/pages/admin/AIConsole"));
+const Marketing = lazy(() => import("@/pages/admin/Marketing"));
+const Integrations = lazy(() => import("@/pages/admin/Integrations"));
+const SettingsAdmin = lazy(() => import("@/pages/admin/SettingsAdmin"));
+
+class RouteErrorBoundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert" className="grid min-h-[40vh] place-content-center gap-4 p-6 text-center">
+        <p>We couldn’t load this page.</p>
+        <button className="border px-4 py-2" onClick={() => window.location.reload()}>Reload page</button>
+      </div>
+    );
+  }
+}
 
 function Shell() {
   const { settings } = useStore();
@@ -28,34 +47,39 @@ function Shell() {
   const isAdmin = loc.pathname.startsWith("/admin");
   const fx = settings?.motion || {};
   useEffect(() => {
-    if (!isAdmin) track("page_view");
+    if (!isAdmin && !/^\/(?:track|payment)(?:\/|$)/.test(loc.pathname)) track("page_view");
     window.scrollTo(0, 0);
   }, [loc.pathname, isAdmin]);
-  const cursor = !isAdmin && fx.custom_cursor;
+  const reducedMotion = useReducedMotion();
+  const cursor = !isAdmin && fx.custom_cursor && !reducedMotion;
   return (
     <div className={`${fx.grain_overlay && !isAdmin ? "grain" : ""} ${cursor ? "has-cursor" : ""} min-h-screen`}>
       {cursor && <KineticCursor />}
-      <Routes>
-        <Route path="/" element={<Storefront />} />
-        <Route path="/product/:id" element={<ProductPage />} />
-        <Route path="/payment/success" element={<PaymentSuccess />} />
-        <Route path="/payment/cancel" element={<PaymentCancel />} />
-        <Route path="/track/:token" element={<TrackOrder />} />
-        <Route path="/lookbook/:id" element={<LookbookPage />} />
-        <Route path="/admin/gate" element={<AdminGate />} />
-        <Route path="/admin" element={<AdminLayout />}>
-          <Route index element={<Overview />} />
-          <Route path="products" element={<ProductsAdmin />} />
-          <Route path="orders" element={<OrdersAdmin />} />
-          <Route path="fulfilment" element={<Fulfilment />} />
-          <Route path="ai" element={<AIConsole />} />
-          <Route path="drops" element={<Drops />} />
-          <Route path="marketing" element={<Marketing />} />
-          <Route path="integrations" element={<Integrations />} />
-          <Route path="settings" element={<SettingsAdmin />} />
-        </Route>
-        <Route path="*" element={<Storefront />} />
-      </Routes>
+      <RouteErrorBoundary>
+        <Suspense fallback={<p role="status" className="p-6 text-center font-mono">Loading EMBZ…</p>}>
+          <Routes>
+            <Route path="/" element={<Storefront />} />
+            <Route path="/product/:id" element={<ProductPage />} />
+            <Route path="/payment/success" element={<PaymentSuccess />} />
+            <Route path="/payment/cancel" element={<PaymentCancel />} />
+            <Route path="/track/:token" element={<TrackOrder />} />
+            <Route path="/lookbook/:id" element={<LookbookPage />} />
+            <Route path="/admin/gate" element={<AdminGate />} />
+            <Route path="/admin" element={<AdminLayout />}>
+              <Route index element={<Overview />} />
+              <Route path="products" element={<ProductsAdmin />} />
+              <Route path="orders" element={<OrdersAdmin />} />
+              <Route path="fulfilment" element={<Fulfilment />} />
+              <Route path="ai" element={<AIConsole />} />
+              <Route path="drops" element={<Drops />} />
+              <Route path="marketing" element={<Marketing />} />
+              <Route path="integrations" element={<Integrations />} />
+              <Route path="settings" element={<SettingsAdmin />} />
+            </Route>
+            <Route path="*" element={<Storefront />} />
+          </Routes>
+        </Suspense>
+      </RouteErrorBoundary>
       <Toaster theme="dark" position="bottom-left" toastOptions={{ style: { borderRadius: 0, fontFamily: "JetBrains Mono" } }} />
     </div>
   );
@@ -66,7 +90,9 @@ export default function App() {
     <BrowserRouter>
       <StoreProvider>
         <GameProvider>
-          <Shell />
+          <MotionConfig reducedMotion="user">
+            <Shell />
+          </MotionConfig>
         </GameProvider>
       </StoreProvider>
     </BrowserRouter>

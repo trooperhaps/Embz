@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import os
 import secrets
@@ -10,12 +11,54 @@ from dotenv import load_dotenv
 from fastapi import Header, HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
-client = AsyncIOMotorClient(os.environ["MONGO_URL"])
-db = client[os.environ["DB_NAME"]]
+class DatabaseNotConfigured(RuntimeError):
+    pass
+
+
+class LazyDatabase:
+    """Create one pooled MongoDB client per running app worker, on first use."""
+
+    def __init__(self):
+        self._client = None
+        self._database = None
+
+    def _get(self):
+        if self._database is None:
+            uri, name = os.getenv("MONGO_URL", "").strip(), os.getenv("DB_NAME", "").strip()
+            if not uri or not name:
+                raise DatabaseNotConfigured("MongoDB is not configured")
+            self._client = AsyncIOMotorClient(
+                uri, serverSelectionTimeoutMS=4000, connectTimeoutMS=4000, waitQueueTimeoutMS=4000,
+                maxPoolSize=12, minPoolSize=0, connect=False,
+                timeoutMS=8000,
+            )
+            self._database = self._client[name]
+        return self._database
+
+    def __getitem__(self, collection):
+        return self._get()[collection]
+
+    def __getattr__(self, collection):
+        if collection.startswith("_"):
+            raise AttributeError(collection)
+        return self[collection]
+
+    async def ping(self):
+        return await self._get().command("ping")
+
+    def close(self):
+        if self._client is not None:
+            self._client.close()
+        self._client = self._database = None
+
+
+db = LazyDatabase()
 
 PyObjectId = Annotated[str, BeforeValidator(lambda v: str(v))]
 
@@ -76,6 +119,8 @@ class Product(BaseDocument):
 
 
 def split_stock(total: int, sizes: list[str]) -> dict[str, int]:
+    if not sizes:
+        return {}
     base, extra = divmod(max(0, total), len(sizes))
     return {s: base + (1 if i < extra else 0) for i, s in enumerate(sizes)}
 
@@ -141,30 +186,54 @@ class Order(BaseDocument):
     updated_at: str = Field(default_factory=now_iso)
 
 
-# Admin access: code lives in env, sessions in Mongo
-_failed: dict[str, list[datetime]] = {}
-
-
-def check_code(code: str, ip: str) -> None:
-    recent = [t for t in _failed.get(ip, []) if t > now() - timedelta(minutes=10)]
-    if len(recent) >= 8:
-        raise HTTPException(429, "Too many attempts. Wait 10 minutes.")
-    if not hmac.compare_digest(code.encode(), os.environ["ADMIN_ACCESS_CODE"].encode()):
-        _failed[ip] = recent + [now()]
+# Use one atomic MongoDB counter per client in each fixed 10-minute window.
+# Never use caller-provided forwarding headers as the counter key.
+async def check_code(code: str, ip: str) -> None:
+    expected = os.getenv("ADMIN_ACCESS_CODE")
+    if not expected:
+        raise HTTPException(503, "Admin access is not configured")
+    bucket = int(now().timestamp()) // 600
+    client_id = hashlib.sha256(ip.encode()).hexdigest()
+    query = {"_id": client_id}
+    update = [{"$set": {
+        "attempts": {"$cond": [{"$eq": ["$bucket", bucket]},
+                                {"$min": [9, {"$add": ["$attempts", 1]}]}, 1]},
+        "bucket": bucket,
+    }}]
+    try:
+        count = await db.admin_login_attempts.find_one_and_update(
+            query, update, upsert=True, return_document=ReturnDocument.AFTER
+        )
+    except DuplicateKeyError:
+        # Two first attempts can race to create the same counter.
+        count = await db.admin_login_attempts.find_one_and_update(
+            query, update, return_document=ReturnDocument.AFTER
+        )
+    if not count or count["attempts"] > 8:
+        raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
+    if not hmac.compare_digest(code.encode(), expected.encode()):
         raise HTTPException(401, "Access denied")
-    _failed.pop(ip, None)
+
+
+def admin_token_queries(token: str) -> dict:
+    # Keep unexpired legacy sessions usable during the seven-day transition.
+    digest = "sha256:" + hashlib.sha256(token.encode()).hexdigest()
+    return {"token": {"$in": [digest, token]}}
 
 
 async def create_admin_session() -> str:
     token = secrets.token_urlsafe(32)
-    await db.admin_sessions.insert_one({"token": token, "expires_at": (now() + timedelta(days=7)).isoformat()})
+    digest, _ = admin_token_queries(token)["token"]["$in"]
+    await db.admin_sessions.insert_one(
+        {"token": digest, "expires_at": (now() + timedelta(days=7)).isoformat()}
+    )
     return token
 
 
-async def require_admin(x_admin_token: str = Header(None)) -> bool:
-    if not x_admin_token:
+async def require_admin(x_admin_token: Annotated[str | None, Header()] = None) -> bool:
+    if not x_admin_token or not 32 <= len(x_admin_token) <= 128 or x_admin_token.startswith("sha256:"):
         raise HTTPException(401, "Admin access required")
-    s = await db.admin_sessions.find_one({"token": x_admin_token})
-    if not s or s["expires_at"] < now_iso():
+    s = await db.admin_sessions.find_one(admin_token_queries(x_admin_token))
+    if not s or not isinstance(s.get("expires_at"), str) or s["expires_at"] <= now_iso():
         raise HTTPException(401, "Session expired")
     return True

@@ -40,7 +40,7 @@ export default function TrackOrder() {
             <div className="space-y-3">
               {o.items.map((i) => (
                 <div key={`${i.name}-${i.size}-${i.color}`} className="flex items-center gap-4 border-b border-dashed border-[var(--line)] pb-3 font-mono text-sm">
-                  <div className="h-16 w-14 bg-[var(--card)]">{i.image && <img src={mediaUrl(i.image)} alt="" className="h-full w-full object-cover" />}</div>
+                  <div className="h-16 w-14 bg-[var(--card)]">{i.image && <img loading="lazy" decoding="async" src={mediaUrl(i.image)} alt="" className="h-full w-full object-cover" />}</div>
                   <span className="flex-1">{i.quantity}× {i.name} <span className="text-[var(--muted-ink)]">{[i.size, i.color].filter(Boolean).join(" / ")}</span></span>
                 </div>
               ))}

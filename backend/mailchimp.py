@@ -4,6 +4,7 @@ import os
 import time
 from datetime import datetime
 from html import escape
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -38,17 +39,23 @@ def _expiry(expires_at: str | None) -> float:
 
 async def provider_token(fresh: bool = False) -> str:
     cid = conn_id()
-    if not cid:
+    key = os.environ.get("EMERGENT_LLM_KEY")
+    if not cid or not key:
         raise ConnectorError("connection_not_found", "Connect Mailchimp in the chat")
     token, expires = _tokens.get(cid, ("", 0.0))
     if token and not fresh and time.time() < expires - 60:
         return token
     async with httpx.AsyncClient(timeout=15) as client:
         r = await client.post(CONNECTORS_BASE.rstrip("/") + "/connectors/v2/access-token",
-                              headers={"Authorization": f"Bearer {os.environ['EMERGENT_LLM_KEY']}"}, json={"connection_id": cid})
-    body = r.json()
-    if r.status_code != 200:
-        raise ConnectorError(body.get("code", "provider_error"), body.get("message", r.text))
+                              headers={"Authorization": f"Bearer {key}"}, json={"connection_id": cid})
+    try:
+        body = r.json()
+    except ValueError:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    if r.status_code != 200 or not body.get("access_token"):
+        raise ConnectorError(body.get("code", "provider_error"), "Mailchimp connector did not return a token")
     _tokens[cid] = (body["access_token"], _expiry(body.get("expires_at")))
     return body["access_token"]
 
@@ -59,11 +66,18 @@ async def api_endpoint() -> str:
         async with httpx.AsyncClient(timeout=15) as client:
             r = await client.get("https://login.mailchimp.com/oauth2/metadata", headers={"Authorization": f"OAuth {token}"})
         r.raise_for_status()
-        _endpoint["url"] = r.json()["api_endpoint"].rstrip("/")
+        base = urlsplit(r.json()["api_endpoint"])
+        if (base.scheme != "https" or not base.hostname or not base.hostname.endswith(".api.mailchimp.com")
+                or base.username or base.password or base.port not in (None, 443)
+                or base.path not in ("", "/") or base.query or base.fragment):
+            raise ConnectorError("provider_error", "Invalid Mailchimp API endpoint")
+        _endpoint["url"] = f"https://{base.hostname}"
     return _endpoint["url"]
 
 
 async def mc(method: str, path: str, **kw) -> dict:
+    if method != "GET" and os.environ.get("VERCEL_ENV") in {"preview", "development"}:
+        raise HTTPException(503, "Mailchimp writes disabled in this environment")
     try:
         base = await api_endpoint()
         for fresh in (False, True):
@@ -75,15 +89,15 @@ async def mc(method: str, path: str, **kw) -> dict:
     except ConnectorError as e:
         msg = {"connection_expired": "Reconnect Mailchimp in the chat", "connection_not_found": "Connect Mailchimp in the chat"}.get(e.code, str(e))
         raise HTTPException(503 if e.code in ("provider_error", "unavailable", "rate_limited") else 400, msg)
-    except httpx.HTTPError:
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
         raise HTTPException(503, "Mailchimp is unreachable, try again later")
     if r.status_code >= 400:
-        try:
-            detail = r.json().get("detail") or r.json().get("title")
-        except ValueError:
-            detail = r.text[:200]
-        raise HTTPException(502 if r.status_code >= 500 else 400, f"Mailchimp: {detail}")
-    return r.json() if r.content else {}
+        logger.warning("Mailchimp request failed (status %d)", r.status_code)
+        raise HTTPException(429 if r.status_code == 429 else 502, "Mailchimp rejected the request")
+    try:
+        return r.json() if r.content else {}
+    except ValueError:
+        raise HTTPException(502, "Invalid Mailchimp response") from None
 
 
 def _hash(email: str) -> str:

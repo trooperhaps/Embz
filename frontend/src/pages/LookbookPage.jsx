@@ -27,7 +27,7 @@ export default function LookbookPage() {
             <div className="mt-16 grid gap-10 md:grid-cols-2">
               {lb.looks.map((l, i) => (
                 <motion.figure key={l.image} initial={{ opacity: 0, y: 50 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} className={i % 2 ? "md:mt-32" : ""} data-testid={`lookbook-page-look-${i}`}>
-                  <img src={mediaUrl(l.image)} alt={l.product_name} className="hdr-img aspect-[3/4] w-full border border-[var(--line)] object-cover" />
+                  <img loading="lazy" decoding="async" src={mediaUrl(l.image)} alt={l.product_name} className="hdr-img aspect-[3/4] w-full border border-[var(--line)] object-cover" />
                   <figcaption className="mt-3 flex items-start justify-between gap-3">
                     <div><p className="font-heading text-xl font-black uppercase">{String(i + 1).padStart(2, "0")} — {l.product_name}</p><p className="font-mono text-xs text-[var(--ink2)]">{l.caption}</p></div>
                     {l.live && <Link to={`/product/${l.product_id}`} className="flex items-center gap-1 border border-[var(--line)] px-3 py-2 font-mono text-[10px] uppercase hover:border-white">Shop <ArrowUpRight size={12} /></Link>}

@@ -21,6 +21,8 @@ def money(c: int, cur: str) -> str:
 
 async def send_email(*, to: list[str], subject: str, html: str, from_name: str, reply_to: str | None = None,
                      idempotency_key: str | None = None) -> str:
+    if os.environ.get("VERCEL_ENV") in {"preview", "development"}:
+        raise HTTPException(503, "Outbound email disabled in this environment")
     _assert_safe_email(subject, html)
     key = os.environ.get("EMERGENT_EMAIL_KEY")
     if not key:
@@ -30,23 +32,27 @@ async def send_email(*, to: list[str], subject: str, html: str, from_name: str, 
         payload["contact_email"] = reply_to
     if idempotency_key:
         payload["idempotency_key"] = idempotency_key
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(f"{EMAIL_BASE.rstrip('/')}/api/v1/email/send", headers={"X-Email-Key": key}, json=payload)
-    if resp.status_code == 202:
-        return resp.json().get("id", "")
     try:
-        err = resp.json()
+        async with httpx.AsyncClient(timeout=12) as client:
+            resp = await client.post(f"{EMAIL_BASE.rstrip('/')}/api/v1/email/send", headers={"X-Email-Key": key}, json=payload)
+    except httpx.HTTPError:
+        raise HTTPException(502, "Email provider unreachable") from None
+    try:
+        body = resp.json()
     except ValueError:
-        err = {}
-    if err.get("code") in BILLING_CODES:
-        logger.warning("Email paused: %s: %s", err.get("code"), err.get("message", ""))
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    if resp.status_code == 202:
+        return str(body.get("id", ""))
+    if body.get("code") in BILLING_CODES:
+        logger.warning("Outbound email temporarily paused by provider")
         raise HTTPException(503, "Email is temporarily unavailable")
     if resp.status_code == 422:
-        logger.warning("Email rejected: %s", err.get("error") or resp.text[:200])
         raise HTTPException(422, "This email could not be sent")
     if resp.status_code == 429:
         raise HTTPException(429, "Too many emails, try again in a few minutes")
-    logger.error("Email send failed: %s %s", resp.status_code, resp.text[:200])
+    logger.error("Email provider failed (status %d)", resp.status_code)
     raise HTTPException(502, "Failed to send email")
 
 
@@ -80,6 +86,8 @@ def _button(url: str, label: str, accent: str) -> str:
 
 async def send_order_email(order_id: str, kind: str) -> None:
     """kind: 'confirmation' | 'shipped'. Sends at most once per order and kind."""
+    if kind not in {"confirmation", "shipped"}:
+        raise ValueError("Unknown order email")
     flag = f"email_{kind}_sent"
     o = await db.orders.find_one({"id": order_id}, {"_id": 0})
     if not o or not o.get("customer_email") or o.get(flag) or not o.get("track_url", "").startswith("https://"):
@@ -105,5 +113,5 @@ async def send_order_email(order_id: str, kind: str) -> None:
                          reply_to=s["brand"].get("support_email") or None, idempotency_key=f"order-{kind}-{o['id']}")
         await db.orders.update_one({"id": order_id}, {"$set": {flag: True, f"{flag}_at": now_iso()}})
     except (HTTPException, ValueError) as e:
-        logger.warning("Order %s email for %s failed: %s", kind, o["number"], getattr(e, "detail", e))
+        logger.warning("Order %s email for %s failed", kind, o["number"])
         await db.orders.update_one({"id": order_id}, {"$set": {f"email_{kind}_error": str(getattr(e, "detail", e))[:200]}})

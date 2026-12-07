@@ -1,4 +1,5 @@
 import logging
+import os
 import secrets
 from datetime import timedelta
 from html import escape
@@ -22,12 +23,20 @@ class RewardClaim(BaseModel):
     score: int = Field(ge=0)
 
 
+def require_verified_redemption_configuration() -> None:
+    # Gameplay tracks progress locally; it is not proof of an earned discount.
+    if (os.getenv("ALLOW_UNVERIFIED_REWARD_CLAIMS") != "true"
+            or os.getenv("VERCEL_ENV") in {"preview", "development"}):
+        raise HTTPException(503, "Rewards redemption is temporarily unavailable")
+
+
 @router.post("/rewards/claim")
 async def claim(req: RewardClaim, request: Request):
     s = await get_settings()
     r = s["rewards"]
     if not r.get("enabled"):
         raise HTTPException(400, "The rewards shop is closed right now")
+    require_verified_redemption_configuration()
     tier = next((t for t in r["tiers"] if t["id"] == req.tier_id), None)
     if not tier:
         raise HTTPException(404, "Unknown reward")
@@ -36,11 +45,11 @@ async def claim(req: RewardClaim, request: Request):
     email = req.email.lower()
     if await db.discount_codes.find_one({"email": email, "tier_id": tier["id"]}):
         raise HTTPException(400, "This email already claimed that reward")
-    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "").split(",")[0].strip()
+    ip = request.client.host if request.client else ""
     day_ago = (now() - timedelta(days=1)).isoformat()
     if await db.discount_codes.count_documents({"ip": ip, "tier_id": {"$exists": True}, "created_at": {"$gt": day_ago}}) >= 5:
         raise HTTPException(429, "Too many rewards claimed from this network today")
-    code = "XP-" + secrets.token_hex(3).upper()
+    code = "XP-" + secrets.token_hex(8).upper()
     doc = {"code": code, "kind": tier["kind"], "percent": tier["value"] if tier["kind"] == "percent" else 0, "tier_id": tier["id"],
            "email": email, "visitor": req.visitor, "ip": ip, "used": False, "created_at": now_iso(),
            "expires_at": (now() + timedelta(days=int(r.get("days_valid", 30)))).isoformat()}
@@ -92,8 +101,17 @@ def price_codes(docs: list[dict], subtotal: int, shipping: int, max_pct: int) ->
 
 @router.get("/discounts/{code}")
 async def check_discount(code: str):
-    d = (await load_codes([code]))[0]
-    return {"code": d["code"], "kind": d.get("kind", "percent"), "percent": d.get("percent", 0), "amount_cents": d.get("amount_cents", 0)}
+    try:
+        docs = await load_codes([code])
+    except HTTPException as exc:
+        if exc.status_code != 400:
+            raise
+        docs = []
+    if not docs:
+        raise HTTPException(404, "Discount not available")
+    d = docs[0]
+    return {"code": d["code"], "kind": d.get("kind", "percent"), "percent": d.get("percent", 0),
+            "amount_cents": d.get("amount_cents", 0), "requires_email": bool(d.get("email"))}
 
 
 async def issue_cashback(order: dict) -> None:
@@ -105,7 +123,7 @@ async def issue_cashback(order: dict) -> None:
     amount = round((order["total_cents"] - order.get("shipping_cents", 0) - order.get("tax_cents", 0)) * pct / 100)
     if amount < 50:
         return
-    code = "CASH-" + secrets.token_hex(3).upper()
+    code = "CASH-" + secrets.token_hex(8).upper()
     claim = await db.orders.update_one({"id": order["id"], "cashback_code": {"$exists": False}}, {"$set": {"cashback_code": code}})
     if not claim.modified_count:
         return

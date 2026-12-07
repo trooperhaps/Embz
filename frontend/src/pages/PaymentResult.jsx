@@ -21,25 +21,39 @@ export function PaymentSuccess() {
   const { clearCart } = useStore();
   const [state, setState] = useState("checking");
   const [order, setOrder] = useState(null);
+  const id = params.get("session_id");
   useEffect(() => {
-    const id = params.get("session_id");
+    const controller = new AbortController();
     let tries = 0, timer;
+    setState("checking");
+    setOrder(null);
+    const schedule = () => {
+      if (++tries < 10) timer = setTimeout(poll, 2000);
+      else setState("pending");
+    };
     const poll = async () => {
       let data;
-      try { ({ data } = await api.get(`/payments/status/${id}`)); } catch (e) {
-        if (e.response?.status === 404) return setState("failed");
-        if (++tries < 10) { timer = setTimeout(poll, 2000); return; }
-        return setState("pending");
+      try {
+        ({ data } = await api.get(`/payments/status/${encodeURIComponent(id)}`, {
+          signal: controller.signal,
+          timeout: 7000,
+        }));
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        if (e.response?.status === 404) setState("failed");
+        else schedule();
+        return;
       }
+      if (controller.signal.aborted) return;
       setOrder(data);
-      if (data.payment_status === "paid") { clearCart(); return setState("paid"); }
-      if (["failed", "expired"].includes(data.payment_status)) return setState(data.payment_status);
-      if (++tries < 10) timer = setTimeout(poll, 2000); else setState("pending");
+      if (data.payment_status === "paid") { clearCart(); setState("paid"); return; }
+      if (["failed", "expired"].includes(data.payment_status)) { setState(data.payment_status); return; }
+      schedule();
     };
-    if (id) poll(); else setState("failed");
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params]);
+    if (id) poll();
+    else setState("failed");
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [id, clearCart]);
 
   return (
     <Frame testid="payment-success-page">
@@ -60,7 +74,7 @@ export function PaymentSuccess() {
         </div>
       )}
       {state === "pending" && <p className="font-mono text-sm" data-testid="payment-pending">Your payment is still processing. Refresh this page in a moment.</p>}
-      {["failed", "expired"].includes(state) && <p className="font-mono text-sm text-accent" data-testid="payment-failed">We couldn't confirm this payment. You have not been charged twice — try again from your bag.</p>}
+      {["failed", "expired"].includes(state) && <p className="font-mono text-sm text-accent" data-testid="payment-failed">We couldn't confirm this payment. If you see a charge or receipt, contact support before retrying.</p>}
     </Frame>
   );
 }

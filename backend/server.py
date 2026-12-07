@@ -1,13 +1,19 @@
+import argparse
 import asyncio
+import io
 import logging
 import os
 import re
 import uuid
-from contextlib import suppress
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
-from pydantic import BaseModel, EmailStr
+from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, EmailStr, Field
+from pymongo.errors import PyMongoError
 from pymongo import ASCENDING, DESCENDING, IndexModel
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
@@ -25,12 +31,17 @@ import mailchimp
 import payments
 import printful
 from ai_features import FEATURES
-from core import SUPPLIERS, Product, normalize_stock, check_code, client, create_admin_session, db, now_iso, require_admin
+from core import (SUPPLIERS, DatabaseNotConfigured, Product, admin_token_queries, check_code,
+                  create_admin_session, db, normalize_stock, now_iso, require_admin)
 from settings_store import admin_view, get_settings, public_view, save_settings
-from storage import APP_NAME, MIME_TYPES, get_object, put_object
+from storage import APP_NAME, MIME_TYPES, get_object, put_object, upload_limit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
+# Provider request URLs and HTTP access paths can contain private tokens.
+for noisy_logger in ("httpx", "httpx2", "httpcore", "stripe"):
+    logging.getLogger(noisy_logger).setLevel(logging.WARNING)
+logging.getLogger("uvicorn.access").disabled = True
 
 INDEXES: dict[str, list[IndexModel]] = {
     "products": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status_created")],
@@ -54,15 +65,48 @@ INDEXES: dict[str, list[IndexModel]] = {
 
 
 async def ensure_indexes() -> None:
+    """An explicit operator action; no DDL during a serverless cold start."""
     for collection, models in INDEXES.items():
-        for model in models:
-            try:
-                await db[collection].create_indexes([model])
-            except Exception as exc:
-                logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
+        await db[collection].create_indexes(models)
 
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        await jobs.shutdown_jobs()
+        db.close()
+
+
+app = FastAPI(lifespan=lifespan, debug=False)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, _exc: RequestValidationError):
+    # Validation errors normally echo submitted values, including passwords.
+    return JSONResponse(status_code=422, content={"detail": "Invalid input"})
+
+
+@app.middleware("http")
+async def secure_responses(request: Request, call_next):
+    try:
+        response = await call_next(request)
+    except (DatabaseNotConfigured, PyMongoError) as exc:
+        logger.warning("Database request failed (%s)", type(exc).__name__)
+        response = JSONResponse(status_code=503, content={"detail": "Service temporarily unavailable"})
+    except Exception as exc:
+        # Tracebacks and exception strings may carry a provider payload or DSN.
+        logger.error("Unhandled request failure (%s)", type(exc).__name__)
+        response = JSONResponse(status_code=500, content={"detail": "Unexpected server error"})
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    if request.url.path.startswith(("/api/admin", "/api/health", "/api/track", "/api/checkout", "/api/payments")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 api = APIRouter(prefix="/api")
 admin = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
 
@@ -72,25 +116,44 @@ async def root():
     return {"ok": True}
 
 
+@api.get("/health")
+async def health():
+    return {"ok": True}
+
+
+@api.get("/health/ready")
+async def readiness():
+    try:
+        await asyncio.wait_for(db.ping(), timeout=5)
+    except TimeoutError:
+        raise HTTPException(503, "Service temporarily unavailable") from None
+    return {"ok": True}
+
+
 # ---------- public ----------
+PUBLIC_PRODUCT_FIELDS = {
+    "_id": 0, "id": 1, "name": 1, "description": 1, "price_cents": 1, "compare_at_cents": 1,
+    "images": 1, "sizes": 1, "colors": 1, "tags": 1, "category": 1, "stock": 1, "size_stock": 1,
+    "status": 1, "featured": 1, "drop_label": 1, "materials": 1, "fit_notes": 1, "created_at": 1, "updated_at": 1,
+}
 @api.get("/settings/public")
 async def settings_public():
     return public_view(await get_settings())
 
 
 @api.get("/products")
-async def list_products(category: str | None = None, q: str | None = None):
+async def list_products(category: str | None = Query(None, max_length=80), q: str | None = Query(None, max_length=120)):
     f: dict = {"status": "active"}
     if category:
         f["category"] = category
     if q:
         f["name"] = {"$regex": re.escape(q), "$options": "i"}
-    return await db.products.find(f, {"_id": 0}).sort([("featured", -1), ("created_at", -1)]).to_list(500)
+    return await db.products.find(f, PUBLIC_PRODUCT_FIELDS).sort([("featured", -1), ("created_at", -1)]).to_list(500)
 
 
 @api.get("/products/{pid}")
 async def get_product(pid: str):
-    p = await db.products.find_one({"id": pid, "status": "active"}, {"_id": 0})
+    p = await db.products.find_one({"id": pid, "status": "active"}, PUBLIC_PRODUCT_FIELDS)
     if not p:
         raise HTTPException(404, "Product not found")
     return p
@@ -98,18 +161,28 @@ async def get_product(pid: str):
 
 @api.get("/media/{path:path}")
 async def media(path: str):
-    rec = await db.files.find_one({"storage_path": path, "is_deleted": False})
+    rec = await db.files.find_one({"storage_path": path, "is_deleted": False,
+                                   "content_type": {"$in": list(set(MIME_TYPES.values()))}})
     if not rec:
         raise HTTPException(404, "File not found")
-    data, ct = await run_in_threadpool(get_object, path)
-    return Response(content=data, media_type=rec.get("content_type", ct), headers={"Cache-Control": "public, max-age=31536000"})
+    try:
+        data, _ = await run_in_threadpool(get_object, path)
+    except Exception as exc:
+        logger.warning("Media retrieval failed (%s)", type(exc).__name__)
+        raise HTTPException(502, "Could not retrieve media") from None
+    headers = {"Cache-Control": "public, max-age=3600"}
+    if os.getenv("VERCEL") == "1" and len(data) > upload_limit():
+        # Stream large legacy assets instead of exceeding the buffered response cap.
+        chunks = (data[offset : offset + 65536] for offset in range(0, len(data), 65536))
+        return StreamingResponse(chunks, media_type=rec["content_type"], headers=headers)
+    return Response(content=data, media_type=rec["content_type"], headers=headers)
 
 
 class TrackEvent(BaseModel):
-    type: str
-    product_id: str | None = None
-    path: str | None = None
-    visitor: str | None = None
+    type: str = Field(max_length=32)
+    product_id: str | None = Field(None, max_length=64)
+    path: str | None = Field(None, max_length=400)
+    visitor: str | None = Field(None, max_length=64)
 
 
 @api.post("/track")
@@ -127,17 +200,22 @@ class Subscribe(BaseModel):
 @api.post("/subscribe")
 async def subscribe(s: Subscribe):
     await db.subscribers.update_one({"email": s.email.lower()}, {"$setOnInsert": {"email": s.email.lower(), "at": now_iso()}}, upsert=True)
-    asyncio.create_task(mailchimp.sync_one(s.email.lower()))
+    try:
+        await asyncio.wait_for(mailchimp.sync_one(s.email.lower()), timeout=12)
+    except TimeoutError:
+        await db.subscribers.update_one(
+            {"email": s.email.lower()}, {"$set": {"mailchimp": "failed", "mailchimp_error": "Sync timed out"}}
+        )
     return {"ok": True}
 
 
 class LoginReq(BaseModel):
-    code: str
+    code: str = Field(min_length=1, max_length=512)
 
 
 @api.post("/admin/login")
 async def admin_login(req: LoginReq, request: Request):
-    check_code(req.code, request.client.host if request.client else "?")
+    await check_code(req.code, request.client.host if request.client else "unknown")
     return {"token": await create_admin_session()}
 
 
@@ -149,7 +227,8 @@ async def me():
 
 @admin.post("/logout")
 async def logout(request: Request):
-    await db.admin_sessions.delete_one({"token": request.headers.get("x-admin-token")})
+    await db.admin_sessions.update_many(admin_token_queries(request.headers["x-admin-token"]),
+                                        {"$set": {"expires_at": now_iso()}})
     return {"ok": True}
 
 
@@ -201,21 +280,35 @@ async def delete_product(pid: str):
     return {"ok": True}
 
 
+def verify_image(data: bytes, ext: str) -> None:
+    expected = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "gif": "GIF", "webp": "WEBP"}.get(ext)
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            if image.format != expected or image.width * image.height > 24_000_000:
+                raise ValueError("Invalid image format or dimensions")
+            image.verify()
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError):
+        raise HTTPException(400, "Invalid image data or dimensions") from None
+
+
 @admin.post("/upload")
 async def upload(file: UploadFile = File(...)):
-    data = await file.read()
-    if len(data) > 10 * 1024 * 1024:
-        raise HTTPException(413, "File is too large (max 10MB)")
     ext = file.filename.rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
     if ext not in MIME_TYPES:
         raise HTTPException(400, "Only JPG, PNG, GIF or WEBP images")
+    limit = upload_limit()
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, f"File is too large (max {limit // (1024 * 1024)} MB)")
+    await run_in_threadpool(verify_image, data, ext)
     path = f"{APP_NAME}/products/{uuid.uuid4()}.{ext}"
     try:
         result = await run_in_threadpool(put_object, path, data, MIME_TYPES[ext])
-    except Exception as e:
-        raise HTTPException(502, f"Storage error: {str(e)[:120]}")
+    except Exception as exc:
+        logger.warning("Product image upload failed (%s)", type(exc).__name__)
+        raise HTTPException(502, "Could not store the image") from None
     await db.files.insert_one({"id": str(uuid.uuid4()), "storage_path": result["path"], "content_type": MIME_TYPES[ext],
-                               "original_filename": file.filename, "source": "upload", "is_deleted": False, "created_at": now_iso()})
+                               "original_filename": (file.filename or "")[:255], "source": "upload", "is_deleted": False, "created_at": now_iso()})
     return {"path": result["path"]}
 
 
@@ -227,8 +320,8 @@ async def orders(status: str | None = None):
 
 class OrderUpdate(BaseModel):
     status: str | None = None
-    tracking_number: str | None = None
-    notes: str | None = None
+    tracking_number: str | None = Field(None, max_length=150)
+    notes: str | None = Field(None, max_length=5000)
 
 
 @admin.patch("/orders/{oid}")
@@ -237,7 +330,9 @@ async def update_order(oid: str, u: OrderUpdate):
     if changes.get("status") and changes["status"] not in ("paid", "processing", "fulfilled", "shipped", "delivered", "cancelled"):
         raise HTTPException(400, "Invalid status")
     changes["updated_at"] = now_iso()
-    await db.orders.update_one({"id": oid}, {"$set": changes})
+    result = await db.orders.update_one({"id": oid}, {"$set": changes})
+    if not result.matched_count:
+        raise HTTPException(404, "Order not found")
     if changes.get("status") == "shipped":
         await emailer.send_order_email(oid, "shipped")
     return await db.orders.find_one({"id": oid}, {"_id": 0})
@@ -250,8 +345,10 @@ async def resend_email(oid: str, kind: str = "confirmation"):
     await db.orders.update_one({"id": oid}, {"$unset": {f"email_{kind}_sent": "", f"email_{kind}_error": ""}})
     await emailer.send_order_email(oid, kind)
     o = await db.orders.find_one({"id": oid}, {"_id": 0, f"email_{kind}_sent": 1, f"email_{kind}_error": 1})
+    if not o:
+        raise HTTPException(404, "Order not found")
     if not o.get(f"email_{kind}_sent"):
-        raise HTTPException(502, o.get(f"email_{kind}_error") or "Email not sent (no customer email or tracking link)")
+        raise HTTPException(502, "Email not sent. Check mail configuration and order details.")
     return {"ok": True}
 
 
@@ -280,8 +377,10 @@ async def leaderboard():
 
 @api.get("/track/{token}")
 async def track_order(token: str):
+    if not 16 <= len(token) <= 128:
+        raise HTTPException(404, "Order not found")
     o = await db.orders.find_one({"track_token": token, "payment_status": {"$ne": "pending"}}, {"_id": 0})
-    if not o or len(token) < 16:
+    if not o:
         raise HTTPException(404, "Order not found")
     return {k: o.get(k) for k in ("number", "status", "created_at", "updated_at", "tracking_number", "tracking_url", "currency", "total_cents")} | {
         "items": [{k: i.get(k) for k in ("name", "size", "color", "quantity", "image")} for i in o["items"]]}
@@ -302,7 +401,7 @@ async def fulfilment(supplier: str):
 
 class FulfilMark(BaseModel):
     supplier: str
-    order_ids: list[str]
+    order_ids: list[str] = Field(min_length=1, max_length=500)
     state: str = "sent"
 
 
@@ -310,7 +409,11 @@ class FulfilMark(BaseModel):
 async def fulfilment_mark(m: FulfilMark):
     if m.supplier not in SUPPLIERS or m.state not in ("pending", "sent"):
         raise HTTPException(400, "Invalid request")
-    await db.orders.update_many({"id": {"$in": m.order_ids}}, {"$set": {f"supplier_status.{m.supplier}": m.state, "updated_at": now_iso()}})
+    await db.orders.update_many(
+        {"id": {"$in": m.order_ids}, "payment_status": "paid", "items.supplier": m.supplier,
+         "status": {"$nin": ["cancelled", "refund_requested"]}},
+        {"$set": {f"supplier_status.{m.supplier}": m.state, "updated_at": now_iso()}},
+    )
     return {"ok": True}
 
 
@@ -325,7 +428,7 @@ async def refund(oid: str):
 
 
 @admin.get("/analytics")
-async def analytics(days: int = 14):
+async def analytics(days: int = Query(14, ge=1, le=365)):
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     paid = await db.orders.find({"payment_status": "paid", "status": {"$nin": ["cancelled", "refund_requested"]}}, {"_id": 0}).to_list(5000)
     count = lambda t: db.events.count_documents({"type": t, "at": {"$gte": since}})  # noqa: E731
@@ -416,19 +519,25 @@ app.include_router(rewards.router)
 app.include_router(lookbooks.admin)
 app.include_router(lookbooks.public)
 
-cors_origins = [origin.strip() for origin in os.environ.get("CORS_ORIGINS", "").split(",") if origin.strip()]
-app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=cors_origins,
-                   allow_methods=["*"], allow_headers=["*"])
+cors_origins = [
+    origin.rstrip("/")
+    for raw in os.getenv("CORS_ORIGINS", "").split(",")
+    if (origin := raw.strip()).startswith(("http://", "https://"))
+]
+app.add_middleware(
+    CORSMiddleware, allow_credentials=False, allow_origins=cors_origins,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type", "X-Admin-Token"],
+)
 
 
-@app.on_event("startup")
-async def startup():
-    app.state.index_task = asyncio.create_task(ensure_indexes())
-
-
-@app.on_event("shutdown")
-async def shutdown():
-    app.state.index_task.cancel()
-    with suppress(asyncio.CancelledError):
-        await app.state.index_task
-    client.close()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ensure-indexes", action="store_true", required=True)
+    parser.parse_args()
+    try:
+        asyncio.run(ensure_indexes())
+    except Exception as exc:
+        logger.error("Index setup failed (%s). Check database configuration and inspect indexes.", type(exc).__name__)
+        raise SystemExit(1) from None
+    finally:
+        db.close()
