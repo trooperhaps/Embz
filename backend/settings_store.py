@@ -1,5 +1,7 @@
 import copy
 
+from fastapi import HTTPException
+
 from core import db, now_iso
 
 DEFAULT_SETTINGS = {
@@ -141,8 +143,17 @@ async def get_settings() -> dict:
 
 
 async def save_settings(data: dict) -> dict:
+    data = copy.deepcopy(data)
+    for section, value in data.items():
+        if isinstance(DEFAULT_SETTINGS.get(section), dict) and not isinstance(value, dict):
+            raise HTTPException(400, "Invalid settings section")
+    for name, cfg in (data.get("pod") or {}).items():
+        if not isinstance(cfg, dict) or ("api_key" in cfg and not isinstance(cfg["api_key"], str)):
+            raise HTTPException(400, "Invalid print provider settings")
+    if "custom_api_key" in data.get("ai", {}) and not isinstance(data["ai"]["custom_api_key"], str):
+        raise HTTPException(400, "Invalid AI provider key")
     current = await get_settings()
-    # keep stored secrets when the client sends a masked value back
+    # Keep stored secrets when the client sends a masked value back.
     for sec, field in SECRET_FIELDS:
         if str(data.get(sec, {}).get(field, "")).startswith("••••"):
             data[sec][field] = current[sec][field]
@@ -155,7 +166,7 @@ async def save_settings(data: dict) -> dict:
 
 
 def mask(v: str) -> str:
-    return ("••••" + v[-4:]) if v else ""
+    return "••••" if v else ""
 
 
 def admin_view(s: dict) -> dict:
@@ -168,7 +179,11 @@ def admin_view(s: dict) -> dict:
 
 
 def public_view(s: dict) -> dict:
-    return {k: s[k] for k in ("brand", "hero", "motion", "theme", "seo", "social", "game", "rewards")} | {
+    public = {
+        section: {key: s[section][key] for key in DEFAULT_SETTINGS[section]}
+        for section in ("brand", "hero", "motion", "theme", "seo", "social", "game", "rewards")
+    }
+    return public | {
         "commerce": {k: s["commerce"][k] for k in ("currency", "shipping_flat_cents", "free_shipping_threshold_cents",
                                                     "default_sizes", "low_stock_threshold", "max_qty_per_item",
                                                     "show_compare_price", "show_stock_badges")},
