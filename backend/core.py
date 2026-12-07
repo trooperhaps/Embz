@@ -30,7 +30,10 @@ class LazyDatabase:
 
     def _get(self):
         if self._database is None:
-            uri, name = os.getenv("MONGO_URL", "").strip(), os.getenv("DB_NAME", "").strip()
+            # Vercel Atlas creates a managed, non-exportable secret with this prefix.
+            uri = next((value for key in ("MONGO_URL", "MONGO_MONGODB_URI")
+                        if (value := os.getenv(key, "").strip())), "")
+            name = os.getenv("DB_NAME", "").strip()
             if not uri or not name:
                 raise DatabaseNotConfigured("MongoDB is not configured")
             self._client = AsyncIOMotorClient(
