@@ -1,4 +1,4 @@
-import asyncio
+import hashlib
 import hmac
 import logging
 import os
@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, field_validator
 
 from ai_tools import ask_json, product_copy
@@ -17,7 +18,6 @@ from settings_store import get_settings
 logger = logging.getLogger(__name__)
 admin = APIRouter(prefix="/api/admin/drops", dependencies=[Depends(require_admin)])
 public = APIRouter(prefix="/api")
-_launching: set = set()
 
 
 class Post(BaseModel):
@@ -61,7 +61,6 @@ async def validate(d: DropIn) -> None:
 
 @admin.get("")
 async def list_drops():
-    asyncio.create_task(launch_due())
     return await db.drops.find({"status": {"$ne": "cancelled"}}, {"_id": 0}).sort("launch_at", -1).to_list(100)
 
 
@@ -144,6 +143,8 @@ async def publish_step(d: dict) -> dict:
 
 
 async def email_step(d: dict, steps: dict) -> str:
+    if os.getenv("VERCEL_ENV") == "preview":
+        return "suppressed in preview"
     if d["email_mode"] == "off" or not d.get("email_subject") or not d.get("email_body"):
         return "off"
     if not steps.get("campaign_id"):
@@ -186,7 +187,7 @@ async def launch(did: str, manual: bool = False) -> dict | None:
     except Exception as e:
         msg = str(e.detail) if isinstance(e, HTTPException) else "Unexpected error"
         if not isinstance(e, HTTPException):
-            logger.exception("drop %s launch failed: %s", did, e)
+            logger.error("drop launch failed: %s", type(e).__name__)
         await db.drops.update_one({"id": did}, {"$set": {"status": "failed", "error": msg, "steps": steps}})
         await db.activity.insert_one({"id": str(uuid.uuid4()), "actor": "system", "at": now_iso(), "action": f"Drop '{d['name']}' launch failed: {msg[:120]}"})
         return {"failed": True, "error": msg, **steps.get("products", {})}
@@ -202,19 +203,12 @@ async def launch_due() -> None:
     stale = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
     q = {"$or": [{"status": "scheduled", "launch_at": {"$lte": t}}, {"status": "failed", "attempts": {"$lt": 3}},
                  {"status": "launching", "launch_started_at": {"$lt": stale}}]}
-    for d in await db.drops.find(q, {"_id": 0, "id": 1}).to_list(20):
-        if d["id"] in _launching:
-            continue
-        _launching.add(d["id"])
-        try:
-            await launch(d["id"])
-        finally:
-            _launching.discard(d["id"])
+    for d in await db.drops.find(q, {"_id": 0, "id": 1}).sort("launch_at", 1).to_list(1):
+        await launch(d["id"])
 
 
 @public.get("/drops/next")
 async def next_drop():
-    asyncio.create_task(launch_due())
     d = await db.drops.find_one({"status": {"$in": ["scheduled", "launching", "failed"]}}, {"_id": 0}, sort=[("launch_at", 1)])
     if not d:
         since = (datetime.now(timezone.utc) - timedelta(hours=72)).isoformat()
@@ -226,20 +220,33 @@ async def next_drop():
                      "product_count": len(prods), "teaser_images": [p["images"][0] for p in prods if p.get("images")][:4]}}
 
 
+@public.get("/cron/drops")
 @public.post("/cron/drops")
 async def cron_drops(request: Request, authorization: str = Header(None), x_webhook_id: str = Header(None)):
-    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
-    secret = os.environ.get("WEBHOOK_CRON_SECRET", "")
-    token = (authorization or "")[7:] if (authorization or "").startswith("Bearer ") else ""
-    if not secret or not token or not hmac.compare_digest(token, secret):
+    # Vercel Cron uses GET and CRON_SECRET. Preserve authenticated legacy POST.
+    secret = os.getenv("CRON_SECRET") if request.method == "GET" else os.getenv("WEBHOOK_CRON_SECRET")
+    token = (authorization or "").removeprefix("Bearer ") if (authorization or "").startswith("Bearer ") else ""
+    if not secret or not token or not hmac.compare_digest(token.encode(), secret.encode()):
         raise HTTPException(401, "Unauthorized")
-    try:
-        body = await request.json()
-    except ValueError:
-        raise HTTPException(400, "Invalid body")
-    run_id = x_webhook_id or (body or {}).get("run_id") or str(uuid.uuid4())
-    if await db.cron_runs.find_one({"run_id": run_id}):
+    run_id = x_webhook_id
+    if request.method == "POST":
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "Invalid body") from None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Invalid body")
+        run_id = run_id or body.get("run_id")
+    if run_id is not None and (not isinstance(run_id, str) or not 1 <= len(run_id) <= 128):
+        raise HTTPException(400, "Invalid run ID")
+    # The drop itself is claimed atomically. Only record successful invocations.
+    key = "drops:" + hashlib.sha256(run_id.encode()).hexdigest() if run_id else None
+    if key and await db.cron_runs.find_one({"_id": key}):
         return {"ok": True, "duplicate": True}
-    await db.cron_runs.insert_one({"run_id": run_id, "job": "drops", "at": now_iso()})
-    asyncio.create_task(launch_due())
+    await launch_due()
+    if key:
+        try:
+            await db.cron_runs.insert_one({"_id": key, "job": "drops", "at": now_iso()})
+        except DuplicateKeyError:
+            return {"ok": True, "duplicate": True}
     return {"ok": True}

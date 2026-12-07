@@ -13,6 +13,9 @@ import uuid
 
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from urllib.parse import urlsplit
+
+from pymongo.errors import DuplicateKeyError
 
 import emailer
 import printful
@@ -44,7 +47,7 @@ def fail(name: str, status: int, msg: str = ""):
         raise HTTPException(400, f"{name} rejected the API key — check it in your {name} dashboard")
     if status == 429:
         raise HTTPException(429, f"{name} is rate-limiting, try again in a minute")
-    raise HTTPException(502, f"{name}: {msg[:200] or f'error {status}'}")
+    raise HTTPException(502, f"{name} provider request failed ({status})")
 
 
 # ---------- Yoycol (HMAC V4 signed) ----------
@@ -79,6 +82,9 @@ async def mz(method: str, path: str, params: dict | None = None, body=None):
     if not connected("merchize"):
         raise HTTPException(400, "Merchize is not connected yet — add your Merchize API URL and token")
     base = os.environ["MERCHIZE_BASE_URL"].rstrip("/")
+    target = urlsplit(base)
+    if target.scheme != "https" or not target.hostname or target.username or target.password or target.query or target.fragment:
+        raise HTTPException(503, "Configure a valid HTTPS Merchize API base URL")
     async with httpx.AsyncClient(timeout=30) as c:
         r = await c.request(method, base + path, params=params, json=body,
                             headers={"Authorization": f"Bearer {os.environ['MERCHIZE_ACCESS_TOKEN']}", "Accept": "application/json"})
@@ -214,8 +220,15 @@ async def resync(pid: str):
 
 @admin.post("/printdoors/csv")
 async def printdoors_csv(file: UploadFile = File(...)):
-    raw = (await file.read())[:2_000_000].decode("utf-8-sig", errors="replace")
-    rows = list(csv.DictReader(io.StringIO(raw)))
+    raw = await file.read(2_000_001)
+    if len(raw) > 2_000_000:
+        raise HTTPException(413, "CSV must be at most 2 MB")
+    try:
+        rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig")), strict=True))
+    except (UnicodeDecodeError, csv.Error):
+        raise HTTPException(400, "CSV must be valid UTF-8") from None
+    if len(rows) > 5_000:
+        raise HTTPException(413, "CSV must have at most 5,000 rows")
     need = {"product_name", "variant_id"}
     if not rows or not need <= {k.strip().lower() for k in rows[0]}:
         raise HTTPException(400, "CSV needs columns: product_name, variant_id, size, color, image_url, price")
@@ -288,9 +301,11 @@ SENDERS = {"yoycol": send_yoycol, "merchize": send_merchize}
 
 
 async def send(order: dict, prov: str, force: bool = False) -> None:
+    if os.getenv("VERCEL_ENV") == "preview" or order.get("test_mode"):
+        return
     if not any(i.get("supplier") == prov for i in order["items"]) or not connected(prov):
         return
-    blocked = ["submitted"] if force else ["submitting", "submitted"]
+    blocked = ["submitting", "submitted", "needs_review"]
     claim = await db.orders.update_one({"id": order["id"], f"supplier_status.{prov}": {"$nin": blocked}},
                                        {"$set": {f"supplier_status.{prov}": "submitting", f"supplier_errors.{prov}": ""}})
     if not claim.modified_count:
@@ -302,8 +317,8 @@ async def send(order: dict, prov: str, force: bool = False) -> None:
     except HTTPException as e:
         await db.orders.update_one({"id": order["id"]}, {"$set": {f"supplier_status.{prov}": "failed", f"supplier_errors.{prov}": str(e.detail)}})
     except Exception as e:
-        logger.error("%s send crashed for %s: %s", prov, order["number"], e)
-        await db.orders.update_one({"id": order["id"]}, {"$set": {f"supplier_status.{prov}": "failed", f"supplier_errors.{prov}": "Unexpected error, retry"}})
+        logger.error("%s submission unconfirmed: %s", prov, type(e).__name__)
+        await db.orders.update_one({"id": order["id"]}, {"$set": {f"supplier_status.{prov}": "needs_review", f"supplier_errors.{prov}": "Check the supplier before retrying"}})
 
 
 async def fulfill_all(order: dict) -> None:
@@ -314,6 +329,8 @@ async def fulfill_all(order: dict) -> None:
 
 @admin.post("/send/{prov}/{oid}")
 async def send_now(prov: str, oid: str):
+    if os.getenv("VERCEL_ENV") == "preview":
+        raise HTTPException(403, "Supplier submission is disabled in preview")
     if prov not in SENDERS:
         raise HTTPException(400, "Use the Printful button for Printful orders")
     o = await db.orders.find_one({"id": oid}, {"_id": 0})
@@ -328,16 +345,30 @@ async def send_now(prov: str, oid: str):
 @public.post("/yoycol/webhook")
 async def yoycol_webhook(request: Request):
     raw = await request.body()
+    if len(raw) > 256_000:
+        raise HTTPException(413, "Event too large")
     sk, ts = os.environ.get("YOYCOL_SECRET_KEY", ""), request.headers.get("x-yoycol-webhook-timestamp", "")
     sig = request.headers.get("x-yoycol-webhook-signature", "").removeprefix("sha256=")
     want = hmac.new(sk.encode(), ts.encode() + b"\n" + raw, hashlib.sha256).hexdigest() if sk else ""
-    if not sk or not ts.isdigit() or abs(time.time() - int(ts)) > 300 or not hmac.compare_digest(sig, want):
+    if not sk or not ts.isascii() or not ts.isdigit() or len(ts) > 12 or abs(time.time() - int(ts)) > 300 or not hmac.compare_digest(sig, want):
         raise HTTPException(401, "Invalid signature")
-    ev = json.loads(raw)
-    if await db.pod_events.find_one({"event_id": ev.get("eventId")}):
+    try:
+        ev = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(400, "Invalid event") from None
+    if not isinstance(ev, dict) or not isinstance(ev.get("eventId"), (int, str)):
+        raise HTTPException(400, "Missing event ID")
+    event_id = str(ev["eventId"])
+    d = ev.get("data")
+    if not 1 <= len(event_id) <= 128 or not isinstance(d, dict):
+        raise HTTPException(400, "Invalid event")
+    key = "yoycol:" + hashlib.sha256(event_id.encode()).hexdigest()
+    if await db.pod_events.find_one({"provider": "yoycol", "event_id": ev["eventId"]}):
         return {"received": True}
-    await db.pod_events.insert_one({"event_id": ev.get("eventId"), "provider": "yoycol", "at": now_iso()})
-    d = ev.get("data") or {}
+    try:
+        await db.pod_events.insert_one({"_id": key, "event_id": ev["eventId"], "provider": "yoycol", "at": now_iso()})
+    except DuplicateKeyError:
+        return {"received": True}
     o = await db.orders.find_one({"supplier_refs.yoycol": str(d.get("orderNo") or "")}, {"_id": 0, "id": 1, "status": 1}) or \
         await db.orders.find_one({"number": str(d.get("orderNo") or "")}, {"_id": 0, "id": 1, "status": 1})
     if o and d.get("tailWaybillCode"):
