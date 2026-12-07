@@ -68,3 +68,10 @@ This section has moved here: [https://facebook.github.io/create-react-app/docs/d
 ### `npm run build` fails to minify
 
 This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+
+## Local developer tools
+
+The storefront does not require Emergent's development overlays. To use the
+optional visual editing tools on an Emergent development host where its packages
+are already installed, start CRA with `ENABLE_EMERGENT_DEV_TOOLS=true`. This
+does not inject an overlay or a third-party tracker into production builds.

@@ -4,7 +4,8 @@ require("dotenv").config();
 
 // Check if we're in development/preview mode (not production build)
 // Craco sets NODE_ENV=development for start, NODE_ENV=production for build
-const isDevServer = process.env.NODE_ENV !== "production";
+const isDevServer = process.env.NODE_ENV === "development";
+const enableEmergentTools = isDevServer && process.env.ENABLE_EMERGENT_DEV_TOOLS === "true";
 
 // Environment variable overrides
 const config = {
@@ -72,7 +73,7 @@ if (config.enableHealthCheck) {
 // Branded error overlay + preview health probe, dev server only. Fails open: a broken
 // overlay must degrade to "no overlay", never to "no dev server".
 let emergentOverlay;
-if (isDevServer && process.env.DISABLE_EMERGENT_OVERLAY !== "true") {
+if (enableEmergentTools && process.env.DISABLE_EMERGENT_OVERLAY !== "true") {
   try {
     emergentOverlay = require("@emergentbase/overlay/craco").emergentOverlayCraco({
       root: __dirname,
@@ -159,7 +160,7 @@ webpackConfig.devServer = (devServerConfig) => {
 };
 
 // Wrap with visual edits (automatically adds babel plugin, dev server, and overlay in dev mode)
-if (isDevServer) {
+if (enableEmergentTools) {
   try {
     const { withVisualEdits } = require("@emergentbase/visual-edits/craco");
     webpackConfig = withVisualEdits(webpackConfig);

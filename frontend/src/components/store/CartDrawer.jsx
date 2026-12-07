@@ -10,14 +10,23 @@ export function CartDrawer() {
   const [busy, setBusy] = useState(false);
   const [codeIn, setCodeIn] = useState("");
   const [codes, setCodes] = useState([]);
+  const [checkoutEmail, setCheckoutEmail] = useState("");
+  const needsEmail = codes.some((code) => code.requires_email);
   useEffect(() => {
     if (!cartOpen) return;
-    Promise.all(discounts.map((d) => api.get(`/discounts/${d}`).then((r) => r.data).catch(() => { removeDiscount(d); return null; })))
-      .then((r) => setCodes(r.filter(Boolean)));
+    const controller = new AbortController();
+    Promise.all(discounts.map((d) => api.get(`/discounts/${encodeURIComponent(d)}`, { signal: controller.signal })
+      .then((r) => r.data)
+      .catch((e) => {
+        if (e.response?.status === 404) removeDiscount(d);
+        return null;
+      })))
+      .then((r) => { if (!controller.signal.aborted) setCodes(r.filter(Boolean)); });
+    return () => controller.abort();
   }, [discounts, removeDiscount, cartOpen]);
   const label = (d) => (d.kind === "free_shipping" ? "Free shipping" : d.kind === "credit" ? `${money(d.amount_cents, cur)} credit` : `${d.percent}% off`);
   const applyCode = async () => {
-    try { const { data } = await api.get(`/discounts/${codeIn.trim()}`); setDiscount(data.code); setCodes((c) => [...c.filter((x) => x.code !== data.code), data]); setCodeIn(""); toast.success(`${label(data)} applied`); }
+    try { const { data } = await api.get(`/discounts/${encodeURIComponent(codeIn.trim())}`); setDiscount(data.code); setCodes((c) => [...c.filter((x) => x.code !== data.code), data]); setCodeIn(""); toast.success(`${label(data)} applied`); }
     catch (e) { toast.error(errMsg(e)); }
   };
   const c = settings?.commerce;
@@ -33,12 +42,17 @@ export function CartDrawer() {
   const barPct = threshold ? Math.min(100, (subtotal / threshold) * 100) : 100;
 
   const checkout = async () => {
+    if (needsEmail && !checkoutEmail.trim()) {
+      toast.error("Enter the email that received your reward.");
+      return;
+    }
     setBusy(true);
     try {
       const { data } = await api.post("/checkout", {
         items: cart.map((i) => ({ product_id: i.product_id, size: i.size, color: i.color, quantity: i.quantity })),
         origin_url: window.location.origin,
         discount_codes: discounts,
+        ...(needsEmail ? { email: checkoutEmail.trim() } : {}),
       });
       window.location.href = data.checkout_url;
     } catch (e) {
@@ -60,7 +74,7 @@ export function CartDrawer() {
                 <p className="font-mono text-[10px] uppercase tracking-[0.3em] text-accent">Your Bag</p>
                 <h3 className="font-display text-3xl uppercase">{cart.length ? `${cart.length} piece${cart.length > 1 ? "s" : ""}` : "Empty"}</h3>
               </div>
-              <button onClick={() => setCartOpen(false)} className="border border-[var(--line)] p-2 hover:border-white" data-testid="cart-close-button"><X size={18} /></button>
+              <button onClick={() => setCartOpen(false)} aria-label="Close bag" className="border border-[var(--line)] p-2 hover:border-white" data-testid="cart-close-button"><X size={18} /></button>
             </div>
             {threshold > 0 && cart.length > 0 && (
               <div className="border-b border-[var(--line)] px-6 py-4" data-testid="free-shipping-progress">
@@ -108,13 +122,21 @@ export function CartDrawer() {
                   </div>
                 )}
                 <div className="flex justify-between text-[var(--ink2)]"><span>Shipping</span><span>{shipping ? money(shipping, cur) : "FREE"}</span></div>
-                <div className="flex justify-between pt-2 text-base text-white"><span>Total</span><span data-testid="cart-total">{money(subtotal + shipping - off, cur)}</span></div>
+                <div className="flex justify-between pt-2 text-base text-white"><span>Estimated total</span><span data-testid="cart-total">{money(subtotal + shipping - off, cur)}</span></div>
+                {needsEmail && (
+                  <label className="block space-y-1 text-xs text-[var(--ink2)]">
+                    Email that received your reward
+                    <input type="email" autoComplete="email" value={checkoutEmail} onChange={(e) => setCheckoutEmail(e.target.value)}
+                      className="w-full border border-[var(--line)] bg-transparent px-3 py-2 text-base text-white"
+                      data-testid="cart-reward-email" />
+                  </label>
+                )}
                 <motion.button whileTap={{ scale: 0.97 }} onClick={checkout} disabled={busy} data-cursor="pay"
                   className="group mt-4 flex w-full items-center justify-center gap-3 bg-accent py-4 font-heading text-sm font-black uppercase tracking-widest text-[#08080A] transition-colors hover:bg-white disabled:opacity-60"
                   data-testid="checkout-button">
                   {busy ? <Loader2 className="animate-spin" size={16} /> : <>Secure Checkout <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" /></>}
                 </motion.button>
-                <p className="pt-1 text-center text-[10px] uppercase tracking-widest text-[var(--muted-ink)]">Cards · Apple Pay · Google Pay via Stripe</p>
+                <p className="pt-1 text-center text-[10px] uppercase tracking-widest text-[var(--muted-ink)]">Final prices, discounts, shipping and tax are confirmed at checkout.</p>
               </div>
             )}
           </motion.aside>

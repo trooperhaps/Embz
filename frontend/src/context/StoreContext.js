@@ -1,38 +1,34 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { readStoredArray, writeBrowserStorage } from "@/lib/browserStorage";
 import { api, track } from "@/lib/api";
 import { awardXP } from "@/context/GameContext";
 
 const StoreCtx = createContext(null);
 export const useStore = () => useContext(StoreCtx);
 
-const loadCart = () => {
-  try {
-    return JSON.parse(localStorage.getItem("embz_cart") || "[]");
-  } catch {
-    return [];
-  }
-};
+const loadCart = () => readStoredArray("localStorage", "embz_cart").filter((item) =>
+  item && typeof item.key === "string" && Number.isSafeInteger(item.quantity) && Number.isSafeInteger(item.price_cents));
 
 export function StoreProvider({ children }) {
   const [settings, setSettings] = useState(null);
   const [cart, setCart] = useState(loadCart);
   const [cartOpen, setCartOpen] = useState(false);
-  const [discounts, setDiscounts] = useState(() => { try { return JSON.parse(localStorage.getItem("embz_codes") || "[]"); } catch { return []; } });
-  useEffect(() => localStorage.setItem("embz_codes", JSON.stringify(discounts)), [discounts]);
+  const [discounts, setDiscounts] = useState(() => readStoredArray("localStorage", "embz_codes").filter((code) => typeof code === "string"));
+  useEffect(() => writeBrowserStorage("localStorage", "embz_codes", JSON.stringify(discounts)), [discounts]);
   const setDiscount = useCallback((c) => setDiscounts((d) => (d.includes(c) ? d : [...d, c].slice(-5))), []);
   const removeDiscount = useCallback((c) => setDiscounts((d) => d.filter((x) => x !== c)), []);
 
   const refreshSettings = useCallback(() => api.get("/settings/public").then((r) => setSettings(r.data)).catch(() => {}), []);
   useEffect(() => { refreshSettings(); }, [refreshSettings]);
-  useEffect(() => localStorage.setItem("embz_cart", JSON.stringify(cart)), [cart]);
+  useEffect(() => writeBrowserStorage("localStorage", "embz_cart", JSON.stringify(cart)), [cart]);
 
   useEffect(() => {
     if (!settings) return;
     const r = document.documentElement.style;
-    r.setProperty("--accent", settings.theme.accent);
-    r.setProperty("--volt", settings.theme.secondary_accent);
-    r.setProperty("--gold", settings.theme.highlight);
-    document.title = settings.seo.title;
+    if (settings.theme?.accent) r.setProperty("--accent", settings.theme.accent);
+    if (settings.theme?.secondary_accent) r.setProperty("--volt", settings.theme.secondary_accent);
+    if (settings.theme?.highlight) r.setProperty("--gold", settings.theme.highlight);
+    if (settings.seo?.title) document.title = settings.seo.title;
   }, [settings]);
 
   const addToCart = useCallback((product, size, color, quantity = 1) => {
@@ -51,7 +47,7 @@ export function StoreProvider({ children }) {
   }, []);
 
   const updateQty = (key, q) => setCart((c) => (q <= 0 ? c.filter((i) => i.key !== key) : c.map((i) => (i.key === key ? { ...i, quantity: q } : i))));
-  const clearCart = () => setCart([]);
+  const clearCart = useCallback(() => setCart([]), []);
   const count = cart.reduce((a, i) => a + i.quantity, 0);
   const subtotal = cart.reduce((a, i) => a + i.quantity * i.price_cents, 0);
 

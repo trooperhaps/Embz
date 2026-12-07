@@ -1,6 +1,8 @@
 import axios from "axios";
 
-export const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+import { API } from "./apiUrls";
+
+export { API, mediaUrl } from "./apiUrls";
 const TOKEN_KEY = "embz_admin_token";
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -23,18 +25,23 @@ adminApi.interceptors.response.use(
   }
 );
 
-export const errMsg = (e) => e?.response?.data?.detail || e?.message || "Something went wrong";
+export const errMsg = (e) => {
+  const detail = e?.response?.data?.detail;
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) return "Check the information and try again.";
+  return e?.message || "Something went wrong";
+};
 
-export const mediaUrl = (path) => (!path ? "" : path.startsWith("http") ? path : `${API}/media/${path}`);
 
 export const money = (cents, cur = "usd") =>
   new Intl.NumberFormat(undefined, { style: "currency", currency: (cur || "usd").toUpperCase() }).format((cents || 0) / 100);
 
 export const visitor = (() => {
-  let v = localStorage.getItem("embz_vid");
+  let v;
+  try { v = localStorage.getItem("embz_vid"); } catch { /* Private storage is optional. */ }
   if (!v) {
     v = Math.random().toString(36).slice(2) + Date.now().toString(36);
-    localStorage.setItem("embz_vid", v);
+    try { localStorage.setItem("embz_vid", v); } catch { /* Keep in memory. */ }
   }
   return v;
 })();
@@ -50,23 +57,36 @@ export async function streamAI({ message, mode = "agent", sessionId, attachments
       body: JSON.stringify({ message, mode, session_id: sessionId || null, attachments }),
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Error ${res.status}`);
+    if (!res.body) throw new Error("AI response did not include a stream.");
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const events = buffer.split("\n\n");
-      buffer = events.pop();
-      for (const e of events) {
-        if (!e.startsWith("data: ")) continue;
-        const msg = JSON.parse(e.slice(6));
-        if (msg.delta) onDelta?.(msg.delta);
-        if (msg.applied) onApplied?.(msg.applied);
-        if (msg.done) onDone?.(msg.session_id);
-        if (msg.error) onError?.(msg.error);
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("The AI response ended early. Try again.");
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split(/\r?\n\r?\n/);
+        buffer = events.pop();
+        for (const event of events) {
+          const data = event.split(/\r?\n/)
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trimStart())
+            .join("\n");
+          if (!data) continue;
+          const msg = JSON.parse(data);
+          if (msg.delta) onDelta?.(msg.delta);
+          if (msg.applied) onApplied?.(msg.applied);
+          if (msg.error) throw new Error(msg.error);
+          if (msg.done) {
+            onDone?.(msg.session_id);
+            return;
+          }
+        }
       }
+    } finally {
+      reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
   } catch (e) {
     onError?.(e.message);

@@ -17,7 +17,7 @@ function ZoomImage({ src, alt }) {
     <div className="relative aspect-[4/5] overflow-hidden border border-[var(--line)] bg-[var(--card)]" data-cursor="zoom"
       onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); setO(`${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`); }}
       onMouseEnter={() => setZ(true)} onMouseLeave={() => setZ(false)} data-testid="product-main-image">
-      {src ? <img src={src} alt={alt} style={{ transformOrigin: o, transform: z ? "scale(1.9)" : "scale(1)" }} className="h-full w-full object-cover transition-transform duration-300" />
+      {src ? <img decoding="async" src={src} alt={alt} style={{ transformOrigin: o, transform: z ? "scale(1.9)" : "scale(1)" }} className="h-full w-full object-cover transition-transform duration-300" />
         : <div className="grid-lines h-full w-full" />}
     </div>
   );
@@ -27,20 +27,28 @@ export default function ProductPage() {
   const { id } = useParams();
   const { settings, addToCart } = useStore();
   const [p, setP] = useState(null);
-  const [err, setErr] = useState(false);
+  const [err, setErr] = useState("");
   const [img, setImg] = useState(0);
   const [size, setSize] = useState("");
   const [color, setColor] = useState("");
   const [qty, setQty] = useState(1);
 
   useEffect(() => {
-    api.get(`/products/${id}`).then((r) => {
+    const controller = new AbortController();
+    setErr("");
+    setP(null);
+    setImg(0);
+    setQty(1);
+    api.get(`/products/${encodeURIComponent(id)}`, { signal: controller.signal }).then((r) => {
       setP(r.data);
       const ss = r.data.size_stock || {};
       setSize(r.data.sizes?.find((s) => ss[s] === undefined || ss[s] > 0) || "");
       setColor(r.data.colors?.[0]?.name || "");
       track("product_view", { product_id: id });
-    }).catch(() => setErr(true));
+    }).catch((e) => {
+      if (!controller.signal.aborted) setErr(e.response?.status === 404 ? "Piece not found." : "Could not load this piece. Try refreshing.");
+    });
+    return () => controller.abort();
   }, [id]);
 
   const cur = settings?.commerce?.currency;
@@ -59,18 +67,18 @@ export default function ProductPage() {
       <CartDrawer />
       <div className="px-5 py-8 sm:px-10">
         <Link to="/" className="mb-8 inline-flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-[var(--ink2)] hover:text-white" data-testid="product-back-link"><ArrowLeft size={14} /> Back to drop</Link>
-        {err && <p className="font-display text-5xl uppercase" data-testid="product-not-found">Piece not found.</p>}
+        {err && <p role="alert" className="font-display text-5xl uppercase" data-testid="product-not-found">{err}</p>}
         {!p && !err && <div className="h-[70vh] animate-pulse bg-[var(--card)]" />}
         {p && (
           <div className="grid gap-10 lg:grid-cols-12">
             <div className="lg:col-span-7">
               <ZoomImage src={mediaUrl(p.images?.[img])} alt={p.name} />
               {p.images?.length > 1 && (
-                <div className="mt-3 flex gap-3">
+                <div className="mt-3 flex flex-wrap gap-3">
                   {p.images.map((im, i) => (
-                    <button key={im} onClick={() => setImg(i)} data-testid={`product-thumb-${i}`}
+                    <button key={im} onClick={() => setImg(i)} aria-label={`Show product image ${i + 1}`} aria-pressed={i === img} data-testid={`product-thumb-${i}`}
                       className={`h-24 w-20 overflow-hidden border ${i === img ? "border-[var(--accent)]" : "border-[var(--line)]"}`}>
-                      <img src={mediaUrl(im)} alt="" className="h-full w-full object-cover" />
+                      <img loading="lazy" decoding="async" src={mediaUrl(im)} alt="" className="h-full w-full object-cover" />
                     </button>
                   ))}
                 </div>
@@ -89,9 +97,9 @@ export default function ProductPage() {
               {p.colors?.length > 0 && (
                 <div>
                   <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-[var(--ink2)]">Colour — <span className="text-white">{color}</span></p>
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap gap-3">
                     {p.colors.map((c) => (
-                      <button key={c.name} onClick={() => setColor(c.name)} title={c.name} data-testid={`product-color-${c.name}`}
+                      <button key={c.name} onClick={() => setColor(c.name)} title={c.name} aria-label={c.name} aria-pressed={color === c.name} data-testid={`product-color-${c.name}`}
                         className={`h-10 w-10 border-2 transition-transform hover:scale-110 ${color === c.name ? "border-[var(--accent)]" : "border-[var(--line)]"}`} style={{ background: c.hex }} />
                     ))}
                   </div>
@@ -113,7 +121,7 @@ export default function ProductPage() {
                   </div>
                 </div>
               )}
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-3">
                 <div className="flex items-center border border-[var(--line)]">
                   <button className="p-4 hover:text-accent" onClick={() => setQty(Math.max(1, qty - 1))} data-testid="product-qty-decrease"><Minus size={14} /></button>
                   <span className="w-8 text-center font-mono" data-testid="product-qty">{qty}</span>

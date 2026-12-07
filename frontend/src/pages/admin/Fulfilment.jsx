@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Download, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { adminApi, errMsg } from "@/lib/api";
+import { absoluteMediaUrl } from "@/lib/apiUrls";
+import { csvCell } from "@/lib/csv";
 import { Btn, PageTitle } from "@/components/admin/kit";
 
 const SUP = {
@@ -12,7 +14,6 @@ const SUP = {
   manual: { label: "Other", url: "" },
 };
 const COLS = ["order_number", "first_name", "last_name", "email", "address1", "address2", "city", "state", "zip", "country", "sku", "quantity", "product", "size", "color", "design_url"];
-const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
 function toCsv(rows) {
   const lines = [COLS.join(",")];
@@ -20,7 +21,7 @@ function toCsv(rows) {
     const a = o.shipping_address || {};
     const [first, ...rest] = (o.customer_name || "").split(" ");
     o.items.forEach((i) => lines.push([o.number, first, rest.join(" "), o.customer_email, a.line1, a.line2, a.city, a.state, a.postal_code, a.country,
-      i.supplier_sku, i.quantity, i.name, i.size, i.color, i.image ? `${process.env.REACT_APP_BACKEND_URL}/api/media/${i.image}` : ""].map(cell).join(",")));
+      i.supplier_sku, i.quantity, i.name, i.size, i.color, absoluteMediaUrl(i.image)].map(csvCell).join(",")));
   });
   return lines.join("\n");
 }
@@ -31,8 +32,18 @@ export default function Fulfilment() {
   const [sup, setSup] = useState("merchize");
   const [rows, setRows] = useState(null);
   const [sel, setSel] = useState([]);
-  const load = useCallback(() => { setSel([]); setRows(null); adminApi.get("/fulfilment", { params: { supplier: sup } }).then((r) => setRows(r.data)); }, [sup]);
-  useEffect(() => { load(); }, [load]);
+  const [error, setError] = useState("");
+  const load = useCallback((signal) => {
+    setSel([]); setRows(null); setError("");
+    adminApi.get("/fulfilment", { params: { supplier: sup }, signal })
+      .then((r) => setRows(r.data))
+      .catch((e) => { if (!signal?.aborted) setError(errMsg(e)); });
+  }, [sup]);
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
   const pending = (rows || []).filter((r) => r.state !== "sent");
   const sendNow = async (id) => {
@@ -40,13 +51,14 @@ export default function Fulfilment() {
     load();
   };
   const download = () => {
-    const pick = rows.filter((r) => (sel.length ? sel.includes(r.id) : r.state !== "sent"));
+    const pick = (rows || []).filter((r) => (sel.length ? sel.includes(r.id) : r.state !== "sent"));
     if (!pick.length) return toast.error("Nothing to export");
     const missing = pick.flatMap((o) => o.items).filter((i) => !i.supplier_sku).length;
     if (missing) toast.warning(`${missing} line(s) have no ${SUP[sup].label} SKU — set them in the product editor`);
     const blob = new Blob([toCsv(pick)], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = `${sup}-orders-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const mark = async (state) => {
     const ids = sel.length ? sel : pending.map((r) => r.id);
@@ -72,10 +84,11 @@ export default function Fulfilment() {
         {sup === "printful" ? "Printful orders are sent automatically once paid — this list is for checking them." : API_SUP.includes(sup) ? `${SUP[sup].label} orders are sent automatically by API once paid (when connected). Use Send now to retry a failed one; you still pay for production in your ${SUP[sup].label} dashboard.` : `Paid orders with ${SUP[sup].label} products land here. Export the CSV and upload it with ${SUP[sup].label}'s bulk / CSV order import, then mark them sent.`}
       </p>
       <div className="space-y-2">
+        {error && <p role="alert" className="font-mono text-sm text-accent">{error}</p>}
         {rows?.map((o) => (
-          <label key={o.id} className={`flex cursor-pointer items-start gap-4 border p-4 font-mono text-xs ${sel.includes(o.id) ? "border-[var(--accent)]" : "border-[var(--line)]"}`} data-testid={`fulfilment-row-${o.id}`}>
+          <label key={o.id} className={`flex cursor-pointer flex-wrap items-start gap-3 border p-4 font-mono text-xs ${sel.includes(o.id) ? "border-[var(--accent)]" : "border-[var(--line)]"}`} data-testid={`fulfilment-row-${o.id}`}>
             <input type="checkbox" checked={sel.includes(o.id)} onChange={(e) => setSel(e.target.checked ? [...sel, o.id] : sel.filter((x) => x !== o.id))} className="mt-1 accent-[var(--accent)]" />
-            <div className="flex-1">
+            <div className="min-w-0 flex-1 break-words">
               <p className="text-white">{o.number} · {o.customer_name} · {(o.shipping_address || {}).country}</p>
               {o.items.map((i) => <p key={`${i.product_id || i.name}-${i.size}-${i.color}`} className={i.supplier_sku ? "text-[var(--ink2)]" : "text-accent"}>{i.quantity}× {i.name} {[i.size, i.color].filter(Boolean).join("/")} — SKU {i.supplier_sku || "missing"}</p>)}
               {o.error && <p className="text-accent" data-testid={`fulfilment-error-${o.id}`}>{o.error}</p>}

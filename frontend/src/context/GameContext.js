@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
+import { readBrowserStorage, readStoredArray, writeBrowserStorage } from "@/lib/browserStorage";
+
 const GameCtx = createContext(null);
 export const useGame = () => useContext(GameCtx);
 
@@ -22,10 +24,10 @@ export const LEVELS = [
 export const awardXP = (id, pts, label) => window.dispatchEvent(new CustomEvent("embz:xp", { detail: { id, pts, label } }));
 
 export function GameProvider({ children }) {
-  const [score, setScore] = useState(() => parseInt(sessionStorage.getItem("embz_score") || "0"));
-  const [unlocked, setUnlocked] = useState(() => JSON.parse(sessionStorage.getItem("embz_ach") || "[]"));
+  const [score, setScore] = useState(() => Number.parseInt(readBrowserStorage("sessionStorage", "embz_score"), 10) || 0);
+  const [unlocked, setUnlocked] = useState(() => readStoredArray("sessionStorage", "embz_ach"));
   const [popup, setPopup] = useState(null);
-  const [started, setStarted] = useState(() => sessionStorage.getItem("embz_started") === "1");
+  const [started, setStarted] = useState(() => readBrowserStorage("sessionStorage", "embz_started") === "1");
   const [sound, setSound] = useState(false);
   const seen = useRef(new Set(unlocked));
   const timer = useRef(null);
@@ -47,9 +49,9 @@ export function GameProvider({ children }) {
       if (id && seen.current.has(id)) return;
       if (id) {
         seen.current.add(id);
-        setUnlocked((u) => { const n = [...u, id]; sessionStorage.setItem("embz_ach", JSON.stringify(n)); return n; });
+        setUnlocked((u) => { const n = [...u, id]; writeBrowserStorage("sessionStorage", "embz_ach", JSON.stringify(n)); return n; });
       }
-      setScore((s) => { const n = s + pts; sessionStorage.setItem("embz_score", n); return n; });
+      setScore((s) => { const n = s + pts; writeBrowserStorage("sessionStorage", "embz_score", n); return n; });
       if (label) {
         setPopup({ label, pts, k: Date.now() });
         clearTimeout(timer.current);
@@ -61,6 +63,6 @@ export function GameProvider({ children }) {
     return () => window.removeEventListener("embz:xp", h);
   }, [blip]);
 
-  const start = () => { sessionStorage.setItem("embz_started", "1"); setStarted(true); };
+  const start = () => { writeBrowserStorage("sessionStorage", "embz_started", "1"); setStarted(true); };
   return <GameCtx.Provider value={{ score, unlocked, popup, started, start, sound, setSound, blip }}>{children}</GameCtx.Provider>;
 }

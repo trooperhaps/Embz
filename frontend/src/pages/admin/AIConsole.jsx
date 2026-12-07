@@ -24,21 +24,29 @@ function ActionCard({ a, i }) {
   const [state, setState] = useState("idle");
   const apply = async () => {
     setState("busy");
-    try { await adminApi.post("/ai/apply", { action: a }); setState("done"); toast.success("Product updated"); }
+    try { await adminApi.post("/ai/apply", { action: a, approved: true }); setState("done"); toast.success("Product updated"); }
     catch (e) { toast.error(errMsg(e)); setState("idle"); }
   };
   const p = a.product || a.changes || {};
+  const fields = Object.entries(p);
   return (
     <div className="mt-3 border border-[var(--volt)]/50 bg-[var(--volt)]/5 p-4" data-testid={`ai-action-card-${i}`}>
       <p className="font-mono text-[10px] uppercase tracking-widest text-volt">{a.type === "create_product" ? "Proposed product" : `Edit ${a.id}`}</p>
-      <div className="mt-1 flex items-center justify-between gap-3">
-        <div className="font-mono text-xs">
-          <p className="font-heading text-base font-black uppercase">{p.name || "Changes"}</p>
-          {p.price_cents && <p>{money(p.price_cents)} · stock {p.stock ?? "—"} · {(p.sizes || []).join("/")}</p>}
-        </div>
-        <button onClick={apply} disabled={state !== "idle"} data-testid={`ai-action-apply-${i}`}
+      <p className="mt-2 text-xs text-[var(--ink2)]">Published items may move to draft if Brand Check is set to Block.</p>
+      <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
+        <dl className="min-w-0 flex-1 space-y-2 break-words font-mono text-xs">
+          {fields.map(([field, value]) => (
+            <div key={field}>
+              <dt className="uppercase text-[var(--muted-ink)]">{field.replace(/_/g, " ")}</dt>
+              <dd className="whitespace-pre-wrap">{field === "price_cents" && Number.isSafeInteger(value)
+                ? `${money(value)} (${value} cents)`
+                : typeof value === "string" ? value : JSON.stringify(value)}</dd>
+            </div>
+          ))}
+        </dl>
+        <button onClick={apply} disabled={state !== "idle" || fields.length === 0} data-testid={`ai-action-apply-${i}`}
           className="flex items-center gap-2 bg-[var(--volt)] px-3 py-2 font-mono text-[10px] font-bold uppercase text-[#08080A] disabled:opacity-60">
-          {state === "busy" ? <Loader2 size={12} className="animate-spin" /> : state === "done" ? <Check size={12} /> : null}{state === "done" ? "Applied" : "Apply"}
+          {state === "busy" ? <Loader2 size={12} className="animate-spin" /> : state === "done" ? <Check size={12} /> : null}{state === "done" ? "Applied" : "Approve & apply"}
         </button>
       </div>
     </div>
