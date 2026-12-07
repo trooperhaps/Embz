@@ -4,6 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@/index.css";
 import App from "@/App";
 
+// The worker handles only the Android Share-to-EMBZ POST. It does not cache the storefront.
+if (window.isSecureContext && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/embz-design-share.js").catch(() => {});
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

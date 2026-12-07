@@ -1,6 +1,7 @@
 import axios from "axios";
 
 import { API } from "./apiUrls";
+import { designShareId } from "./designShare";
 
 export { API, mediaUrl } from "./apiUrls";
 const TOKEN_KEY = "embz_admin_token";
@@ -19,7 +20,8 @@ adminApi.interceptors.response.use(
   (e) => {
     if (e.response?.status === 401 && !window.location.pathname.startsWith("/admin/gate")) {
       setToken(null);
-      window.location.href = "/admin/gate";
+      const { pathname, hash } = window.location;
+      window.location.href = "/admin/gate" + (pathname === "/admin/ai" && designShareId(hash) ? hash : "");
     }
     return Promise.reject(e);
   }
