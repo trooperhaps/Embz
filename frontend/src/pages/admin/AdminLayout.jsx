@@ -7,7 +7,7 @@ import { designShareId } from "@/lib/designShare";
 import { useStore } from "@/context/StoreContext";
 
 const NAV = [
-  ["", "Overview", Gauge], ["products", "Products", Boxes], ["orders", "Orders", ShoppingCart], ["fulfilment", "Fulfilment", Truck], ["drops", "Drops", Rocket], ["ai", "AI Agent", Bot],
+  ["", "Overview", Gauge], ["ai", "AI Design", Bot], ["products", "Products", Boxes], ["orders", "Orders", ShoppingCart], ["fulfilment", "Fulfilment", Truck], ["drops", "Drops", Rocket],
   ["marketing", "Marketing", Megaphone], ["integrations", "Integrations", Plug], ["settings", "Settings", Settings],
 ];
 
