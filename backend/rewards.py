@@ -101,8 +101,17 @@ def price_codes(docs: list[dict], subtotal: int, shipping: int, max_pct: int) ->
 
 @router.get("/discounts/{code}")
 async def check_discount(code: str):
-    d = (await load_codes([code]))[0]
-    return {"code": d["code"], "kind": d.get("kind", "percent"), "percent": d.get("percent", 0), "amount_cents": d.get("amount_cents", 0)}
+    try:
+        docs = await load_codes([code])
+    except HTTPException as exc:
+        if exc.status_code != 400:
+            raise
+        docs = []
+    if not docs:
+        raise HTTPException(404, "Discount not available")
+    d = docs[0]
+    return {"code": d["code"], "kind": d.get("kind", "percent"), "percent": d.get("percent", 0),
+            "amount_cents": d.get("amount_cents", 0), "requires_email": bool(d.get("email"))}
 
 
 async def issue_cashback(order: dict) -> None:

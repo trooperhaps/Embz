@@ -68,3 +68,15 @@ def test_legacy_boss_codes_are_also_gated(monkeypatch):
     app = FastAPI()
     app.include_router(payments.router)
     assert TestClient(app).post("/api/game/claim", json={"visitor": "test-only"}).status_code == 503
+
+
+
+def test_discount_response_does_not_expose_stored_email(monkeypatch):
+    monkeypatch.setattr(rewards, "load_codes", AsyncMock(return_value=[{
+        "code": "TEST", "email": "shopper@example.com", "kind": "credit", "amount_cents": 100,
+    }]))
+    app = FastAPI()
+    app.include_router(rewards.router)
+    response = TestClient(app).get("/api/discounts/TEST")
+    assert response.json()["requires_email"] is True
+    assert "shopper@" not in response.text
