@@ -1,3 +1,4 @@
+import { ArtworkPreview } from "@/components/admin/ArtworkPreview";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
@@ -61,22 +62,31 @@ export default function AIConsole() {
   const [mode, setMode] = useState("agent");
   const [busy, setBusy] = useState(false);
   const [cfg, setCfg] = useState(null);
+  const [freeMode, setFreeMode] = useState(null);
   const end = useRef(null);
   const loadSessions = () => adminApi.get("/ai/sessions").then((r) => setSessions(r.data));
-  useEffect(() => { loadSessions(); adminApi.get("/settings").then((r) => setCfg(r.data.ai)); }, []);
+  useEffect(() => {
+    adminApi.get("/ai/free-mode").then(({ data }) => {
+      setFreeMode(data);
+      if (!data.enabled) {
+        loadSessions();
+        adminApi.get("/settings").then((r) => setCfg(r.data.ai)).catch(() => {});
+      }
+    }).catch(() => toast.error("Could not check AI availability. Reload to retry."));
+  }, []);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs]);
 
   const open = async (id) => { setSid(id); const { data } = await adminApi.get(`/ai/sessions/${id}`); setMsgs(data); };
   const send = (text, files = []) => {
     const m = (text || "").trim();
-    if ((!m && !files.length) || busy) return Promise.resolve(false);
+    if (!freeMode || (freeMode.enabled && files.length) || (!m && !files.length) || busy) return Promise.resolve(false);
     setBusy(true);
     const cid = Date.now().toString(36);
     setMsgs((p) => [...p, { cid: `u${cid}`, role: "user", content: m, text: m, attachments: files }, { cid: `a${cid}`, role: "assistant", content: "" }]);
     return new Promise((resolve) => streamAI({ message: m, mode, sessionId: sid, attachments: files.map((f) => f.id),
       onDelta: (d) => setMsgs((p) => { const c = [...p]; c[c.length - 1] = { ...c[c.length - 1], content: c[c.length - 1].content + d }; return c; }),
       onApplied: (ap) => toast.success(`AI applied ${ap.length} action(s) automatically`),
-      onDone: (id) => { setSid(id); setBusy(false); loadSessions(); resolve(true); },
+      onDone: (id) => { setSid(id); setBusy(false); if (!freeMode.enabled) loadSessions(); resolve(true); },
       onError: (e) => {
         setMsgs((p) => { const c = [...p]; c[c.length - 1] = { ...c[c.length - 1], content: `**Error:** ${e} — your message was put back in the box, try again.` }; return c; });
         setBusy(false); toast.error(e); resolve(false);
@@ -85,13 +95,14 @@ export default function AIConsole() {
 
   return (
     <div data-testid="admin-ai-page">
-      <PageTitle eyebrow={`// ${cfg ? `${cfg.provider} · ${cfg.model} · ${cfg.autonomy}` : "AI core"}`} title="AI Agent">
-        <BrandVault />
-        {MODES.map(([k, l]) => (
+      <PageTitle eyebrow={`// ${freeMode?.enabled ? "Groq · GPT-OSS 120B · read-only" : cfg ? `${cfg.provider} · ${cfg.model} · ${cfg.autonomy}` : "AI core"}`} title="AI Agent">
+        {freeMode && !freeMode.enabled && <BrandVault />}
+        {freeMode && !freeMode.enabled && MODES.map(([k, l]) => (
           <button key={k} onClick={() => setMode(k)} data-testid={`ai-mode-${k}`}
             className={`border px-3 py-2 font-mono text-[10px] uppercase tracking-widest ${mode === k ? "border-[var(--accent)] bg-accent text-[#08080A]" : "border-[var(--line)] hover:border-white"}`}>{l}</button>
         ))}
       </PageTitle>
+      <ArtworkPreview />
       <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
         <div className="hidden max-h-[70vh] space-y-1 overflow-y-auto border border-[var(--line)] bg-[#0F0F13] p-2 lg:block">
           <button onClick={() => { setSid(null); setMsgs([]); }} className="flex w-full items-center gap-2 bg-[var(--card)] px-3 py-2 font-mono text-[10px] uppercase hover:text-accent" data-testid="ai-new-session-button"><Plus size={12} /> New session</button>
@@ -105,7 +116,7 @@ export default function AIConsole() {
               <div className="flex h-full flex-col justify-center">
                 <motion.div initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="mb-6 flex h-14 w-14 items-center justify-center bg-accent text-[#08080A]"><Bot /></motion.div>
                 <h2 className="font-display text-4xl uppercase">Your store operator is online.</h2>
-                <p className="mb-6 mt-2 max-w-xl font-mono text-sm text-[var(--ink2)]">It sees your live products, orders and traffic. Ask it to design products, build funnels, write campaigns, analyse numbers or plan dev work.</p>
+                <p className="mb-6 mt-2 max-w-xl font-mono text-sm text-[var(--ink2)]">{freeMode?.enabled ? "Ask for copy, ideas or a plan. Each message stands alone. No store records, attachments or history are sent. Don’t enter customer details." : "Ask for help with products, campaigns or store planning."}</p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {QUICK.map((q, i) => <button key={q} onClick={() => send(q)} className="border border-[var(--line)] p-3 text-left font-mono text-xs text-[var(--ink2)] transition-colors hover:border-[var(--accent)] hover:text-white" data-testid={`ai-quick-${i}`}>{q}</button>)}
                 </div>
@@ -133,7 +144,7 @@ export default function AIConsole() {
                   ) : (
                     <>
                       {m.content ? <Markdown text={stripActions(m.content)} /> : <Loader2 size={14} className="animate-spin text-accent" />}
-                      {parseActions(m.content).map((a, k) => <ActionCard key={`${a.type}-${a.id || a.product?.name || ""}-${k}`} a={a} i={`${i}-${k}`} />)}
+                      {freeMode && !freeMode.enabled && parseActions(m.content).map((a, k) => <ActionCard key={`${a.type}-${a.id || a.product?.name || ""}-${k}`} a={a} i={`${i}-${k}`} />)}
                     </>
                   )}
                 </div>
@@ -141,7 +152,7 @@ export default function AIConsole() {
             ))}
             <div ref={end} />
           </div>
-          <ChatComposer busy={busy} onSend={send} initial={params.get("prompt") || ""} />
+          <ChatComposer busy={busy || !freeMode} onSend={send} textOnly={freeMode?.enabled ?? true} initial={params.get("prompt") || ""} />
         </div>
       </div>
     </div>

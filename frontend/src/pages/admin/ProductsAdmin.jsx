@@ -65,7 +65,7 @@ export default function ProductsAdmin() {
         ))}
       </div>
       {brandDialog}
-      {edit && <ProductForm open={open} onClose={() => setOpen(false)} initial={edit} onSaved={load} defaultSizes={settings?.commerce?.default_sizes} />}
+      {edit && open && <ProductForm key={edit.id} open={open} onClose={() => setOpen(false)} initial={edit} onSaved={load} defaultSizes={settings?.commerce?.default_sizes} />}
     </div>
   );
 }
