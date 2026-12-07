@@ -1,0 +1,12 @@
+# Emergent preview/test metadata and non-runtime audit fixtures are not deployment inputs.
+.emergent/
+memory/
+test_reports/
+tests/
+backend/tests/
+backend/test_*.py
+backend/.pytest_cache/
+**/__pycache__/
+**/.venv/
+**/.env
+**/.env.*
