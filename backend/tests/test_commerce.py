@@ -231,3 +231,22 @@ def test_payment_status_is_read_only_until_verified_webhook(monkeypatch):
     settle.assert_not_awaited()
     provider.assert_not_awaited()
     orders.update_one.assert_not_awaited()
+
+
+def test_unpaid_completed_webhook_does_not_settle(monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_not_a_credential")
+    secret = "webhook-signing-test-fixture"
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", secret)
+    settle = AsyncMock()
+    monkeypatch.setattr(payments, "mark_paid", settle)
+    app = FastAPI()
+    app.include_router(payments.router)
+    body = (b'{"id":"evt_unpaid","object":"event","livemode":false,'
+            b'"type":"checkout.session.completed","data":{"object":{"id":"cs_fixture","payment_status":"unpaid"}}}')
+    ts = str(int(time.time()))
+    digest = hmac.digest(secret.encode(), ts.encode() + b"." + body, "sha256").hex()
+    with TestClient(app) as client:
+        assert client.post("/api/stripe/webhook", content=body,
+                           headers={"stripe-signature": f"t={ts},v1={digest}"}).status_code == 200
+    settle.assert_not_awaited()
