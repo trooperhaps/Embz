@@ -214,3 +214,20 @@ def test_mark_paid_uses_collection_client_transaction_without_test_side_effects(
     start.assert_awaited_once()
     assert stores.products.update_one.await_count == 1
     assert not effects.await_count
+
+
+def test_payment_status_is_read_only_until_verified_webhook(monkeypatch):
+    order = {"status": "pending", "payment_status": "pending", "number": "TEST",
+             "total_cents": 1500, "currency": "aud", "items": []}
+    orders = SimpleNamespace(find_one=AsyncMock(return_value=order), update_one=AsyncMock())
+    monkeypatch.setattr(payments, "db", SimpleNamespace(orders=orders))
+    settle = AsyncMock()
+    provider = AsyncMock(side_effect=AssertionError("Polling must not call Stripe"))
+    monkeypatch.setattr(payments, "mark_paid", settle)
+    monkeypatch.setattr(payments, "run_in_threadpool", provider)
+    result = run(payments.payment_status("cs_test_fixture"))
+    assert result["payment_status"] == "pending"
+    assert result["track_token"] is None
+    settle.assert_not_awaited()
+    provider.assert_not_awaited()
+    orders.update_one.assert_not_awaited()
