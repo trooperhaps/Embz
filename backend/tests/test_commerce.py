@@ -78,6 +78,7 @@ def payment_fixture(monkeypatch, *, stock, total=1500):
         products=SimpleNamespace(find_one=AsyncMock(return_value={"stock": stock, "size_stock": {"S": stock}}),
                                  update_one=AsyncMock()),
         discount_codes=SimpleNamespace(update_many=AsyncMock()),
+        rate_limits=SimpleNamespace(find_one_and_update=AsyncMock(return_value={"attempts": 1})),
     )
     monkeypatch.setattr(payments, "db", stores)
     sess = {"id": "stripe-fixture", "currency": "aud", "amount_total": total, "amount_subtotal": 1000}
@@ -140,6 +141,7 @@ def test_checkout_builds_provider_amounts_from_catalog_and_settings(monkeypatch)
         })),
         events=SimpleNamespace(insert_one=AsyncMock()),
         discount_codes=SimpleNamespace(update_many=AsyncMock()),
+        rate_limits=SimpleNamespace(find_one_and_update=AsyncMock(return_value={"attempts": 1})),
     )
     monkeypatch.setattr(payments, "db", store)
     calls = []
@@ -246,6 +248,7 @@ def checkout_harness(monkeypatch, *, currency="aud", product=None):
         })),
         events=SimpleNamespace(insert_one=AsyncMock()),
         discount_codes=SimpleNamespace(update_many=AsyncMock()),
+        rate_limits=SimpleNamespace(find_one_and_update=AsyncMock(return_value={"attempts": 1})),
     )
     monkeypatch.setattr(payments, "db", store)
     calls = []
@@ -405,6 +408,7 @@ def test_paid_event_for_unknown_order_changes_nothing(monkeypatch):
         orders=SimpleNamespace(find_one=AsyncMock(return_value=None), update_one=AsyncMock()),
         products=SimpleNamespace(update_one=AsyncMock()),
         discount_codes=SimpleNamespace(update_many=AsyncMock()),
+        rate_limits=SimpleNamespace(find_one_and_update=AsyncMock(return_value={"attempts": 1})),
     )
     stores.orders.database = SimpleNamespace(
         client=SimpleNamespace(start_session=AsyncMock(return_value=_Transaction())))

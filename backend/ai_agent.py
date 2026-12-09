@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from ai_features import FEATURES, enabled
 from chat_files import brand_context, load_attachments
 from admin_free_ai import MODEL as FREE_AI_MODEL
-from admin_free_ai import FreeAIError, free_ai_enabled, free_ai_reply
+from admin_free_ai import FreeAIError, free_ai_configured, free_ai_enabled, free_ai_reply
 from artwork_preview import (
     ArtworkError, DAILY_LIMIT, MAX_REFERENCE, artwork_credentials, prepare_reference, render_preview,
 )
@@ -310,7 +310,7 @@ async def draft_listing(req: ListingDraftRequest):
 
 @router.get("/free-mode")
 async def free_mode():
-    return {"enabled": free_ai_enabled(), "model": FREE_AI_MODEL}
+    return {"enabled": free_ai_enabled(), "configured": free_ai_configured(), "model": FREE_AI_MODEL}
 
 
 @router.post("/sanity")

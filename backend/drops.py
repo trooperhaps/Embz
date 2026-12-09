@@ -11,7 +11,7 @@ from pydantic import BaseModel, field_validator
 
 from ai_tools import ask_json, product_copy
 from chat_files import brand_context
-from core import db, now_iso, require_admin
+from core import db, now_iso, publish_errors, require_admin
 from mailchimp import make_campaign, send_campaign
 from settings_store import get_settings
 
@@ -135,6 +135,9 @@ async def publish_step(d: dict) -> dict:
     for p in await db.products.find({"id": {"$in": d["product_ids"]}, "status": {"$ne": "archived"}}, {"_id": 0}).to_list(100):
         bc = p.get("brand_check") or {}
         if block and not (bc.get("verdict") == "pass" and bc.get("copy") == product_copy(p)):
+            held.append(p["name"])
+            continue
+        if publish_errors(p):
             held.append(p["name"])
             continue
         await db.products.update_one({"id": p["id"]}, {"$set": {"status": "active", "drop_label": p.get("drop_label") or d["name"][:30], "updated_at": now_iso()}})

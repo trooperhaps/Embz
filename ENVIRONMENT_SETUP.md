@@ -10,12 +10,12 @@ do not fake them to bypass preview safeguards.
 
 | Feature | Actual code variables |
 | --- | --- |
-| Store/data and admin | `MONGO_URL`, `DB_NAME`; `ADMIN_ACCESS_CODE` to sign in as admin |
+| Store/data and admin | `MONGO_URL` (preferred) or `MONGO_MONGODB_URI` (fallback when `MONGO_URL` is unset/empty), `DB_NAME`; `ADMIN_ACCESS_CODE` to sign in as admin |
 | Development origin | `CORS_ORIGINS` comma-separated exact origins (e.g. `http://localhost:3000`); `REACT_APP_BACKEND_URL=http://localhost:8000` for React development only. Omit both when deployed same-origin |
 | Stripe | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`. Use test values in Preview, scoped to the Preview branch being tested; never copy production values. Paid settlement needs MongoDB transaction support (Atlas, replica set or sharded cluster). Checkout fails closed unless store commerce currency is set to AUD in admin settings. Register the webhook at `/api/stripe/webhook` on the exact deployment origin, subscribed to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired` and `charge.refunded`; each environment needs its own endpoint secret. Only a signature-verified webhook settles an order — the payment success page is read-only |
 | Media | `EMERGENT_STORAGE_KEY` to read/write existing media with the connected provider; `INTEGRATION_PROXY_URL` optional provider endpoint override |
-| Transactional email | `EMERGENT_EMAIL_KEY` and optional integration proxy override. Do not use live credentials in Preview |
-| Mailchimp | `EMERGENT_LLM_KEY`, `MAILCHIMP_CONNECTION_ID` and optional integration proxy override. These refer to the existing Emergent Mailchimp connection, not a direct Mailchimp API key |
+| EMBZ Mail (transactional + campaigns) | `RESEND_API_KEY` **or** `BREVO_API_KEY`, plus `EMBZ_EMAIL_FROM` (e.g. `EMBZ <hello@yourdomain>`); optional `EMBZ_PUBLIC_URL` (store https origin for confirm/unsubscribe links). Legacy fallback: `EMERGENT_EMAIL_KEY` + optional integration proxy override. Do not use live credentials in Preview — campaign and confirmation sends are hard-blocked there |
+| Mailchimp (optional, legacy) | `EMERGENT_LLM_KEY`, `MAILCHIMP_CONNECTION_ID` and optional integration proxy override. EMBZ Mail is the built-in replacement; Mailchimp sync is no longer required for sign-ups |
 | AI | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY` or `GEMINI_API_KEY`, as selected; optional per-provider key through admin settings. Do not run live jobs in CI |
 | Suppliers | `PRINTFUL_API_KEY` and optional `PRINTFUL_STORE_ID`; `YOYCOL_ACCESS_KEY`, `YOYCOL_SECRET_KEY`; `MERCHIZE_BASE_URL`, `MERCHIZE_ACCESS_TOKEN`. Omit from Preview. Automatic supplier dispatch is also default-off per supplier in admin settings (`pod.<supplier>.enabled`) and hard-blocked in Preview/development even if credentials are present. Signed Printful V2 tracking is registered separately by an authorized admin |
 | Scheduled launches | `CRON_SECRET` for GET or `WEBHOOK_CRON_SECRET` for the existing POST integration. Do not enable both schedulers |
@@ -56,3 +56,28 @@ The admin tool uses FLUX.2 Klein 4B only when someone clicks Generate. It sends 
 caps requests at 20 per UTC day per database, and does not fall back to a paid model. Opening Admin sends no inference request.
 Generated files download locally and are not saved to the catalog or sent to suppliers. Use ChatGPT manually if needed.
 To disable, remove the feature flag and redeploy. No catalog or existing AI settings change.
+
+### EMBZ Mail (built-in Mailchimp replacement)
+
+Subscribers, double opt-in confirmation, campaigns, test sends, one-click
+unsubscribe and CSV export live in Admin → Marketing. Sending uses the first
+configured provider, in this order:
+
+1. **Resend** — `RESEND_API_KEY`. Free tier: 3,000 emails/month, 100/day.
+2. **Brevo** — `BREVO_API_KEY`. Free tier: 300 emails/day.
+3. **Emergent** (legacy) — `EMERGENT_EMAIL_KEY`.
+
+Resend/Brevo also require `EMBZ_EMAIL_FROM` on a domain you have verified
+with the provider. Publish the provider's **SPF and DKIM** DNS records and a
+**DMARC** policy for that domain before sending campaigns, or mail will land
+in spam / be rejected. Set `EMBZ_PUBLIC_URL` to the store's public https
+origin so confirmation and unsubscribe links point at the right host.
+
+With no provider configured, sign-ups are stored as *pending* and the store
+says confirmation is pending — nothing is reported as sent or subscribed.
+Campaigns only ever go to confirmed subscribers, each delivery is claimed
+once (re-running a send resumes and skips delivered addresses), and every
+campaign email carries an unsubscribe footer plus `List-Unsubscribe` /
+one-click headers where the provider supports them. Free-tier daily caps
+apply: a campaign larger than the remaining daily quota will record
+failures that a later resume can retry.

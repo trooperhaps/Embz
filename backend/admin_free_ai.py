@@ -17,8 +17,13 @@ class FreeAIError(RuntimeError):
     """Safe, actionable text for the admin interface."""
 
 
+def free_ai_configured() -> bool:
+    """True when a Groq key is present. Never expose the value itself."""
+    return bool(os.getenv("GROQ_API_KEY", "").strip())
+
+
 def free_ai_enabled() -> bool:
-    return os.getenv("EMBZ_FREE_ADMIN_AI", "").strip().lower() == "true"
+    return os.getenv("EMBZ_FREE_ADMIN_AI", "").strip().lower() == "true" and free_ai_configured()
 
 
 async def free_ai_reply(prompt: str, *, instructions: str = SYSTEM_PROMPT) -> str:

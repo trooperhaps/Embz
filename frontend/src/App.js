@@ -1,4 +1,4 @@
-import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-dom";
 import { Component, Suspense, lazy, useEffect } from "react";
 import { MotionConfig, useReducedMotion } from "framer-motion";
 import { Toaster } from "@/components/ui/sonner";
@@ -14,6 +14,11 @@ const PaymentCancel = lazy(() => import("@/pages/PaymentResult").then((m) => ({ 
 const AdminGate = lazy(() => import("@/pages/AdminGate"));
 const TrackOrder = lazy(() => import("@/pages/TrackOrder"));
 const LookbookPage = lazy(() => import("@/pages/LookbookPage"));
+const ShippingPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.ShippingPage })));
+const ReturnsPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.ReturnsPage })));
+const PrivacyPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.PrivacyPage })));
+const TermsPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.TermsPage })));
+const ContactPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.ContactPage })));
 const Drops = lazy(() => import("@/pages/admin/Drops"));
 const Fulfilment = lazy(() => import("@/pages/admin/Fulfilment"));
 const AdminLayout = lazy(() => import("@/pages/admin/AdminLayout"));
@@ -41,6 +46,17 @@ class RouteErrorBoundary extends Component {
   }
 }
 
+function NotFound() {
+  return (
+    <main className="grid min-h-[70vh] place-content-center gap-5 p-6 text-center">
+      <p className="font-mono text-xs uppercase tracking-[0.3em] text-accent">404 // Signal lost</p>
+      <h1 className="font-display text-5xl uppercase">Page not found</h1>
+      <p className="font-mono text-sm text-[var(--ink2)]">That route doesn’t exist in the EMBZ vault.</p>
+      <Link to="/" className="mx-auto border border-[var(--line)] px-5 py-3 font-mono text-xs uppercase tracking-widest hover:border-white">Back to the store</Link>
+    </main>
+  );
+}
+
 function Shell() {
   const { settings } = useStore();
   const loc = useLocation();
@@ -64,6 +80,11 @@ function Shell() {
             <Route path="/payment/cancel" element={<PaymentCancel />} />
             <Route path="/track/:token" element={<TrackOrder />} />
             <Route path="/lookbook/:id" element={<LookbookPage />} />
+            <Route path="/shipping" element={<ShippingPage />} />
+            <Route path="/returns" element={<ReturnsPage />} />
+            <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/contact" element={<ContactPage />} />
             <Route path="/admin/gate" element={<AdminGate />} />
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<Overview />} />
@@ -76,7 +97,7 @@ function Shell() {
               <Route path="integrations" element={<Integrations />} />
               <Route path="settings" element={<SettingsAdmin />} />
             </Route>
-            <Route path="*" element={<Storefront />} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
       </RouteErrorBoundary>

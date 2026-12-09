@@ -1,4 +1,5 @@
 import copy
+import re
 
 from fastapi import HTTPException
 
@@ -11,7 +12,7 @@ DEFAULT_SETTINGS = {
         "manifesto": "We cut for the ones who move first. Limited runs, heavyweight fabrics, no restocks without reason.",
         "support_email": "",
         "logo_text": "EMBZ",
-        "announcement": "FREE SHIPPING OVER THE THRESHOLD // NEW DROPS ANNOUNCED HERE FIRST",
+        "announcement": "NEW DROPS ANNOUNCED HERE FIRST",
         "instagram_handle": "",
     },
     "hero": {
@@ -20,7 +21,7 @@ DEFAULT_SETTINGS = {
         "tagline": "Custom-designed streetwear engineered for presence. Every piece cut in small batches.",
         "cta_label": "ENTER THE DROP",
         "image_url": "https://images.unsplash.com/photo-1559697242-a465f2578a95?crop=entropy&cs=srgb&fm=jpg&q=85&w=1400",
-        "ticker": "LIMITED RUN // HEAVYWEIGHT COTTON // NO RESTOCKS // SHIPPED WORLDWIDE",
+        "ticker": "LIMITED RUN // HEAVYWEIGHT COTTON // NO RESTOCKS",
         "marquee_speed": 30,
         "show_countdown": False,
         "countdown_to": "",
@@ -43,11 +44,11 @@ DEFAULT_SETTINGS = {
         "mode": "dark",
     },
     "commerce": {
-        "currency": "usd",
+        "currency": "aud",
         "pod_markup": 2.5,
-        "shipping_flat_cents": 800,
-        "free_shipping_threshold_cents": 15000,
-        "shipping_countries": ["US", "CA", "GB", "IE", "AU", "NZ", "DE", "FR", "NL", "ES", "IT", "SE", "ZA"],
+        "shipping_flat_cents": 0,  # 0 = unconfigured; checkout fails closed until a real rate is set
+        "free_shipping_threshold_cents": 0,  # 0 = never free
+        "shipping_countries": ["AU"],
         "default_sizes": ["XS", "S", "M", "L", "XL", "XXL"],
         "low_stock_threshold": 5,
         "allow_backorder": False,
@@ -136,6 +137,58 @@ def merge(base: dict, override: dict) -> dict:
             out[k] = v
     return out
 
+CURRENCIES = {"aud", "usd", "eur", "gbp", "cad", "nzd", "zar", "jpy"}
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def validate_settings(s: dict) -> None:
+    """Reject malformed commerce/notification settings before they persist.
+
+    Checkout itself is AUD-only and fails closed; other currencies may be
+    stored for display planning but cannot check out until supported.
+    """
+    def bad(msg):
+        raise HTTPException(400, msg)
+    c = s.get("commerce")
+    if not isinstance(c, dict):
+        bad("Invalid commerce settings")
+    if not isinstance(c.get("currency"), str) or c["currency"].lower() not in CURRENCIES:
+        bad("Unsupported currency")
+    c["currency"] = c["currency"].lower()
+    for field in ("shipping_flat_cents", "free_shipping_threshold_cents"):
+        if not _is_int(c.get(field)) or not 0 <= c[field] <= 10_000_000:
+            bad(f"Invalid {field}")
+    if not _is_int(c.get("max_qty_per_item")) or not 1 <= c["max_qty_per_item"] <= 99:
+        bad("Invalid max_qty_per_item")
+    if not _is_int(c.get("low_stock_threshold")) or not 0 <= c["low_stock_threshold"] <= 10_000:
+        bad("Invalid low_stock_threshold")
+    markup = c.get("pod_markup")
+    if isinstance(markup, bool) or not isinstance(markup, (int, float)) or not 0 <= markup <= 100:
+        bad("Invalid pod_markup")
+    countries = c.get("shipping_countries")
+    if (not isinstance(countries, list) or not 1 <= len(countries) <= 50
+            or any(not isinstance(x, str) or not re.fullmatch(r"[A-Z]{2}", x) for x in countries)
+            or len(set(countries)) != len(countries)):
+        bad("Shipping countries must be unique ISO country codes")
+    sizes = c.get("default_sizes")
+    if not isinstance(sizes, list) or len(sizes) > 30 or any(not isinstance(x, str) or not x.strip() or len(x) > 20 for x in sizes):
+        bad("Invalid default_sizes")
+    for field in ("allow_backorder", "show_compare_price", "show_stock_badges", "collect_phone"):
+        if not isinstance(c.get(field), bool):
+            bad(f"Invalid {field}")
+    for section, field in (("brand", "support_email"), ("notifications", "order_email")):
+        value = (s.get(section) or {}).get(field, "")
+        if not isinstance(value, str) or (value and not EMAIL_RE.match(value.strip())):
+            bad(f"Invalid {field}")
+    notifications = s.get("notifications") or {}
+    for field in ("customer_confirmation_email", "customer_shipped_email", "daily_brief", "low_stock_alerts"):
+        if field in notifications and not isinstance(notifications[field], bool):
+            bad(f"Invalid {field}")
+
 
 async def get_settings() -> dict:
     doc = await db.settings.find_one({"key": "store"}, {"_id": 0})
@@ -161,6 +214,7 @@ async def save_settings(data: dict) -> dict:
         if str(cfg.get("api_key", "")).startswith("••••"):
             cfg["api_key"] = current["pod"].get(name, {}).get("api_key", "")
     merged = merge(current, data)
+    validate_settings(merged)
     await db.settings.update_one({"key": "store"}, {"$set": {"data": merged, "updated_at": now_iso()}}, upsert=True)
     return merged
 
@@ -185,7 +239,7 @@ def public_view(s: dict) -> dict:
     }
     return public | {
         "commerce": {k: s["commerce"][k] for k in ("currency", "shipping_flat_cents", "free_shipping_threshold_cents",
-                                                    "default_sizes", "low_stock_threshold", "max_qty_per_item",
+                                                    "default_sizes", "low_stock_threshold", "max_qty_per_item", "shipping_countries",
                                                     "show_compare_price", "show_stock_badges")},
         "ai_stylist": bool(s["ai_features"].get("smart_size_recommendation", True)),
     }

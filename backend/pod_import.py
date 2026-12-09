@@ -20,7 +20,7 @@ from pymongo.errors import DuplicateKeyError
 import emailer
 import printful
 from core import Product, db, normalize_stock, now_iso, require_admin, variant_key
-from settings_store import get_settings, save_settings
+from settings_store import get_settings
 
 logger = logging.getLogger(__name__)
 admin = APIRouter(prefix="/api/admin/pod", dependencies=[Depends(require_admin)])
@@ -165,11 +165,8 @@ async def import_one(prov: str, ext: str, markup: float) -> str:
     p.id, p.created_at, p.updated_at = str(uuid.uuid4()), now_iso(), now_iso()
     normalize_stock(p)
     await db.products.insert_one(p.to_mongo() | {"pod_variants": s["pod_variants"], "source": s["source"], "needs_price": s["needs_price"]})
-    if prov == "printful":
-        st = await get_settings()
-        if not st["pod"]["printful"].get("enabled"):
-            st["pod"]["printful"]["enabled"] = True
-            await save_settings(st)
+    # Importing never enables a supplier: pod.<supplier>.enabled stays an
+    # explicit operator decision in admin settings.
     return p.id
 
 

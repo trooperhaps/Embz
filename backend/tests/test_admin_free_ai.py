@@ -37,7 +37,7 @@ class FreeAITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(handler.call_count, 1)
 
     async def test_route_does_not_access_existing_chat_data(self):
-        with patch.dict("os.environ", {"EMBZ_FREE_ADMIN_AI": "true"}):
+        with patch.dict("os.environ", {"EMBZ_FREE_ADMIN_AI": "true", "GROQ_API_KEY": "fixture-not-a-credential"}):
             with patch.object(ai_agent, "db") as db, patch.object(
                 ai_agent, "free_ai_reply", new=AsyncMock(return_value="Draft copy")
             ) as reply:
@@ -49,7 +49,7 @@ class FreeAITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.mock_calls, [])
 
     async def test_route_rejects_attachments_and_actions(self):
-        with patch.dict("os.environ", {"EMBZ_FREE_ADMIN_AI": "true"}):
+        with patch.dict("os.environ", {"EMBZ_FREE_ADMIN_AI": "true", "GROQ_API_KEY": "fixture-not-a-credential"}):
             with self.assertRaises(HTTPException) as attachments:
                 await ai_agent.chat(ai_agent.ChatRequest(message="Review it", attachments=["file-1"]))
             self.assertEqual(attachments.exception.status_code, 400)
@@ -58,7 +58,7 @@ class FreeAITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(action.exception.status_code, 403)
 
     async def test_listing_draft_returns_only_copy_without_database_access(self):
-        with patch.dict("os.environ", {"EMBZ_FREE_ADMIN_AI": "true"}):
+        with patch.dict("os.environ", {"EMBZ_FREE_ADMIN_AI": "true", "GROQ_API_KEY": "fixture-not-a-credential"}):
             with patch.object(ai_agent, "db") as db, patch.object(
                 ai_agent, "free_ai_reply", new=AsyncMock(return_value=json.dumps({
                     "name": "Blackout Board", "description": "Black timber board.", "price_cents": 1,
@@ -72,8 +72,24 @@ class FreeAITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.mock_calls, [])
 
     async def test_invalid_listing_draft_fails_without_writes(self):
-        with patch.dict("os.environ", {"EMBZ_FREE_ADMIN_AI": "true"}):
+        with patch.dict("os.environ", {"EMBZ_FREE_ADMIN_AI": "true", "GROQ_API_KEY": "fixture-not-a-credential"}):
             with patch.object(ai_agent, "free_ai_reply", new=AsyncMock(return_value='{"name":99}')):
                 with self.assertRaises(HTTPException) as error:
                     await ai_agent.draft_listing(ai_agent.ListingDraftRequest(name="Board", brief="Rewrite"))
                 self.assertEqual(error.exception.status_code, 502)
+
+
+class FreeAIModeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_free_mode_requires_flag_and_key(self):
+        cases = [
+            ({}, False, False),
+            ({"EMBZ_FREE_ADMIN_AI": "true"}, False, False),
+            ({"GROQ_API_KEY": "fixture-not-a-credential"}, False, True),
+            ({"EMBZ_FREE_ADMIN_AI": "true", "GROQ_API_KEY": "fixture-not-a-credential"}, True, True),
+        ]
+        for env, enabled, configured in cases:
+            with patch.dict("os.environ", env, clear=True):
+                result = await ai_agent.free_mode()
+            self.assertEqual(result["enabled"], enabled, env)
+            self.assertEqual(result["configured"], configured, env)
+            self.assertNotIn("fixture-not-a-credential", str(result))

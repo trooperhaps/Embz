@@ -42,7 +42,7 @@ export default function Overview() {
       </PageTitle>
       {a.products === 0 && (
         <div className="mb-6 border border-[var(--accent)] bg-[var(--accent)]/10 p-5 font-mono text-sm" data-testid="overview-onboarding">
-          <b className="text-accent">Start here:</b> your store has no products yet. Add one in <Link className="underline" to="/admin/products">Products</Link>, or ask the <Link className="underline" to="/admin/ai">AI Agent</Link> to design your first drop. Payments are already live in test mode.
+          <b className="text-accent">Start here:</b> your store has no products yet. Add one in <Link className="underline" to="/admin/products">Products</Link>, or ask the <Link className="underline" to="/admin/ai">AI Agent</Link> to design your first drop. Check Integrations for verified payment status before taking orders.
         </div>
       )}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">

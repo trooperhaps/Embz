@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from starlette.concurrency import run_in_threadpool
 
-from core import Order, OrderItem, db, lookup_variant, now_iso
+from core import Order, OrderItem, db, lookup_variant, now_iso, rate_limit
 import emailer
 import pod_import
 import rewards
@@ -126,9 +126,10 @@ def validated_commerce(c: dict) -> str:
     cur = str(c.get("currency") or "").strip().lower()
     if cur != "aud":
         raise HTTPException(503, "Checkout is not configured for AUD payments yet")
-    for field in ("shipping_flat_cents", "free_shipping_threshold_cents"):
-        if not _is_int(c.get(field)) or c[field] < 0:
-            raise HTTPException(503, "Checkout shipping is not configured yet")
+    if not _is_int(c.get("shipping_flat_cents")) or c["shipping_flat_cents"] <= 0:
+        raise HTTPException(503, "Checkout shipping is not configured yet")
+    if not _is_int(c.get("free_shipping_threshold_cents")) or c["free_shipping_threshold_cents"] < 0:
+        raise HTTPException(503, "Checkout shipping is not configured yet")
     if not _is_int(c.get("max_qty_per_item")) or c["max_qty_per_item"] < 1:
         raise HTTPException(503, "Checkout quantity limits are not configured yet")
     countries = c.get("shipping_countries")
@@ -177,6 +178,7 @@ async def checkout(req: CheckoutRequest, request: Request):
     fingerprint = checkout_fingerprint(req, origin)
     if (prior := await existing_checkout(req, fingerprint)) is not None:
         return prior
+    await rate_limit("checkout", request.client.host if request.client else "unknown", 20, database=db)
     stripe_ready()
     s = await get_settings()
     c = s["commerce"]
@@ -381,6 +383,7 @@ async def mark_paid(sess: dict) -> None:
         await rewards.issue_cashback(order)
         await pod_import.fulfill_all(order)
         await emailer.send_order_email(order["id"], "confirmation")
+        await emailer.send_owner_order_alert(order["id"])
     await db.orders.update_one({"id": order["id"]}, {"$set": {"payment_effects_complete": True}})
 
 

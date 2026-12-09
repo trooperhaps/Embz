@@ -9,7 +9,7 @@
     --line: #262630;
     --ink: #F5F5F7;
     --ink2: #A1A1AA;
-    --muted-ink: #71717A;
+    --muted-ink: #8B8B94;
     --accent: #FF3B30;
     --volt: #00F0FF;
     --gold: #FFB800;
@@ -25,6 +25,8 @@ body {
 }
 
 ::selection { background: var(--accent); color: #08080A; }
+
+:focus-visible { outline: 2px solid var(--volt); outline-offset: 2px; }
 
 .font-display { font-family: 'Anton', 'Chivo', sans-serif; letter-spacing: -0.01em; }
 .font-heading { font-family: 'Chivo', sans-serif; }
