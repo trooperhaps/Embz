@@ -26,11 +26,22 @@ export default function ProductsAdmin() {
     try { await adminApi.put(`/products/${p.id}`, { ...p, status: p.status === "active" ? "draft" : "active" }); load(); } catch (e) { toast.error(errMsg(e)); }
   };
   const remove = async (p) => { await adminApi.delete(`/products/${p.id}`); toast.success("Product archived"); load(); };
+  const [assigning, setAssigning] = useState(false);
+  const assignHeritage = async () => {
+    setAssigning(true);
+    try {
+      const { data } = await adminApi.post("/products/assign-heritage");
+      toast.success(`${data.matched} products in Heritage (${data.updated} updated)`);
+      load();
+    } catch (e) { toast.error(errMsg(e)); }
+    setAssigning(false);
+  };
 
   return (
     <div data-testid="admin-products-page">
       <PageTitle eyebrow="// Catalog" title="Products">
         <button onClick={() => { setEdit(null); setOpen(true); }} className="border border-[var(--accent)] px-3 py-1.5 font-mono text-[11px] font-bold uppercase hover:bg-[var(--accent)] hover:text-[#08080A]" data-testid="admin-product-new-button">+ New product</button>
+        <button onClick={assignHeritage} disabled={assigning} className="border border-[var(--line)] px-3 py-1.5 font-mono text-[11px] font-bold uppercase hover:border-white disabled:opacity-50" data-testid="admin-assign-heritage-button">{assigning ? "Assigning…" : "Assign all to Heritage"}</button>
         <BrandFixButton count={(items || []).filter((p) => p.brand_check?.score < 60).length} onDone={load} />
         <PodImportButton onDone={load} />
       </PageTitle>
@@ -54,7 +65,7 @@ export default function ProductsAdmin() {
             <div className="space-y-3 p-4">
               <div className="flex justify-between gap-2"><p className="font-heading font-black uppercase">{p.name}</p><p className="font-mono text-sm">{money(p.price_cents, cur)}</p></div>
               <div className="flex items-center justify-between gap-2">
-                <p className="font-mono text-[11px] uppercase text-[var(--muted-ink)]">Stock {p.stock} · {p.category}</p>
+                <p className="font-mono text-[11px] uppercase text-[var(--muted-ink)]">Stock {p.stock} · {p.section || "Heritage"} · {p.category}</p>
                 <BrandBadge p={p} onCheck={async () => { await brandCheck("product", p.name, productCopy(p), p.id); load(); }} />
               </div>
               <div className="flex gap-2">

@@ -1,4 +1,4 @@
-import { categoriesOf, featuredProduct, filterProducts, groupByCategory, isNew, relatedProducts, sortProducts } from "./shop";
+import { categoriesOf, categoryCounts, categoryOf, featuredProduct, filterProducts, groupByCategory, groupedProducts, isNew, relatedProducts, sectionOf, sectionsOf, sortProducts } from "./shop";
 
 const P = [
   { id: "1", name: "Memorial Tee", category: "Tees", price_cents: 4995, tags: ["yoycol"], images: ["a.jpg"], created_at: "2026-12-01T00:00:00Z" },
@@ -9,7 +9,7 @@ const P = [
 
 describe("shop helpers", () => {
   test("categories and rails need at least two per category, ordered", () => {
-    expect(categoriesOf(P)).toEqual(["Tees", "Hoodies", "Blankets"]);
+    expect(categoriesOf(P)).toEqual(["Hoodies", "Tees", "Home & Living"]);
     const rails = groupByCategory(P);
     expect(rails.map((r) => r.category)).toEqual(["Tees"]);
     expect(rails[0].items).toHaveLength(2);
@@ -35,6 +35,23 @@ describe("shop helpers", () => {
     expect(isNew(P[0], now)).toBe(true);
     expect(isNew({ created_at: "2026-01-01T00:00:00Z" }, now)).toBe(false);
     expect(isNew({}, now)).toBe(false);
+  });
+  test("sections Heritage first, legacy defaults, counts", () => {
+    const rows = [...P, { id: "5", name: "Future Mug", category: "Drinkware", section: "Collections", price_cents: 2995, tags: [], images: [] }];
+    expect(sectionOf(P[0])).toBe("Heritage");
+    expect(sectionsOf(rows)).toEqual([{ section: "Heritage", count: 4 }, { section: "Collections", count: 1 }]);
+    expect(filterProducts(rows, { section: "Heritage" })).toHaveLength(4);
+    expect(filterProducts(rows, { section: "Collections", category: "Drinkware" }).map((p) => p.id)).toEqual(["5"]);
+    expect(categoryOf(P[3])).toBe("Home & Living"); // legacy Blankets
+    expect(categoryCounts(rows)).toContainEqual({ category: "Tees", count: 2 });
+  });
+  test("grouped display taxonomy order, no Accessories dump", () => {
+    const rows = [
+      { id: "m", name: "Legacy Mug", category: "Accessories", price_cents: 2995, tags: [], images: [] },
+      { id: "h", name: "Legacy Hoodie", category: "apparel", price_cents: 8995, tags: [], images: [] },
+      { id: "s", name: "Forest Singlet", category: "apparel", price_cents: 4995, tags: [], images: [] },
+    ];
+    expect(groupedProducts(rows).map((g) => g.category)).toEqual(["Hoodies", "Singlets", "Drinkware"]);
   });
   test("related is same category excluding self", () => {
     expect(relatedProducts(P, P[0]).map((p) => p.id)).toEqual(["2"]);

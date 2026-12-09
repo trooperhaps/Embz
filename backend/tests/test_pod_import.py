@@ -75,11 +75,11 @@ def fake_db(monkeypatch):
 
 
 def test_infer_category_and_tags():
-    assert pod_import.infer_category("King Blanket") == "Blankets"
+    assert pod_import.infer_category("King Blanket") == "Home & Living"
     assert pod_import.infer_category("Oversized Hoodie") == "Hoodies"
     assert pod_import.infer_category("Graphic Tee") == "Tees"
-    assert pod_import.infer_category("Snapback Cap") == "Accessories"
-    assert pod_import.infer_category("Mystery Item") == "Apparel"
+    assert pod_import.infer_category("Snapback Cap") == "Headwear"
+    assert pod_import.infer_category("Mystery Item") == "Accessories"
     tags = pod_import.infer_tags(DETAIL["name"])
     assert "yoycol" in tags and "all-over-print" in tags and "unisex" in tags
 
@@ -104,9 +104,9 @@ def test_category_pricing_rules():
     assert pod_import.category_price("Plain Shirt") == ("Tees", 4995)
     assert pod_import.category_price("Oversized Hoodie") == ("Hoodies", 8995)
     assert pod_import.category_price("Crew Sweatshirt") == ("Hoodies", 8995)  # not tee "shirt"
-    assert pod_import.category_price("King Blanket") == ("Blankets", None)
-    assert pod_import.category_price("Snapback Cap") == ("Accessories", None)
-    assert pod_import.category_price("Mystery Item") == ("Apparel", None)
+    assert pod_import.category_price("King Blanket") == ("Home & Living", None)
+    assert pod_import.category_price("Snapback Cap") == ("Headwear", None)
+    assert pod_import.category_price("Mystery Item") == ("Accessories", None)
 
 
 def test_hoodie_import_price_and_unknown_needs_review(fake_db, monkeypatch):
@@ -123,7 +123,7 @@ def test_hoodie_import_price_and_unknown_needs_review(fake_db, monkeypatch):
     monkeypatch.setattr(pod_import, "detail", AsyncMock(return_value=d))
     run(pod_import.import_one("yoycol", "ext-b", 2.5))
     doc = fake_db.products.docs[1]
-    assert doc["category"] == "Blankets"
+    assert doc["category"] == "Home & Living"
     assert doc["price_cents"] == round(749 * 2.5)  # markup price kept
     assert doc["needs_price"] is True  # flagged for operator price review
     assert doc["status"] == "draft"
