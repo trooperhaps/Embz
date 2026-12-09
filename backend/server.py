@@ -46,6 +46,8 @@ logging.getLogger("uvicorn.access").disabled = True
 INDEXES: dict[str, list[IndexModel]] = {
     "products": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status_created")],
     "orders": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("session_id", ASCENDING)], name="session_id"),
+               IndexModel([("checkout_key", ASCENDING)], name="checkout_key", unique=True,
+                          partialFilterExpression={"checkout_key": {"$type": "string", "$gt": ""}}),
                IndexModel([("created_at", DESCENDING)], name="created_desc"), IndexModel([("stripe_payment_intent_id", ASCENDING)], name="pi")],
     "events": [IndexModel([("type", ASCENDING), ("at", DESCENDING)], name="type_at")],
     "admin_sessions": [IndexModel([("token", ASCENDING)], name="token", unique=True)],

@@ -165,6 +165,9 @@ class Order(BaseDocument):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     number: str = Field(default_factory=lambda: "ORD-" + secrets.token_hex(3).upper())
     session_id: str = ""
+    checkout_key: str = ""
+    checkout_fingerprint: str = ""
+    checkout_url: str = ""
     items: list[OrderItem]
     subtotal_cents: int
     shipping_cents: int

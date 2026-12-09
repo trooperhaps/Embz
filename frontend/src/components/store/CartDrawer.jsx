@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Minus, Plus, X, ArrowRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -11,6 +11,10 @@ export function CartDrawer() {
   const [codeIn, setCodeIn] = useState("");
   const [codes, setCodes] = useState([]);
   const [checkoutEmail, setCheckoutEmail] = useState("");
+  // One key per checkout attempt: retrying after a network failure reuses it
+  // (server returns the same session); changing the cart starts a new attempt.
+  const checkoutKey = useRef(null);
+  useEffect(() => { checkoutKey.current = null; }, [cart, discounts, checkoutEmail]);
   const needsEmail = codes.some((code) => code.requires_email);
   useEffect(() => {
     if (!cartOpen) return;
@@ -48,10 +52,16 @@ export function CartDrawer() {
     }
     setBusy(true);
     try {
+      if (!checkoutKey.current) {
+        checkoutKey.current = window.crypto?.randomUUID
+          ? window.crypto.randomUUID()
+          : `ck-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      }
       const { data } = await api.post("/checkout", {
         items: cart.map((i) => ({ product_id: i.product_id, size: i.size, color: i.color, quantity: i.quantity })),
         origin_url: window.location.origin,
         discount_codes: discounts,
+        checkout_key: checkoutKey.current,
         ...(needsEmail ? { email: checkoutEmail.trim() } : {}),
       });
       window.location.href = data.checkout_url;
