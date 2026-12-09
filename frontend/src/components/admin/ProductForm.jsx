@@ -8,12 +8,14 @@ import { adminApi, errMsg, mediaUrl } from "@/lib/api";
 import { Btn, Field, inputCls } from "@/components/admin/kit";
 import { PodVariantMap, comboKeys } from "@/components/admin/PrintfulLink";
 import { productCopy, useBrandCheck } from "@/components/admin/BrandCheck";
+import { CATEGORIES, DEFAULT_SECTION, SECTIONS, categoryOf, sectionOf } from "@/lib/shop";
 
-const blank = (sizes) => ({ name: "", description: "", price: "", compare: "", stock: 0, category: "apparel", sizes: sizes || [],
+const blank = (sizes) => ({ name: "", description: "", price: "", compare: "", stock: 0, section: DEFAULT_SECTION, category: "Accessories", sizes: sizes || [],
   colors: [], tags: "", materials: "", fit_notes: "", drop_label: "", status: "draft", featured: false, images: [], custom_images: [], size_stock: {}, supplier: "", variant_map: {}, print_files: {}, no_size: false });
 
 const splitStock = (total, sizes) => Object.fromEntries(sizes.map((s, i) => [s, Math.floor(total / sizes.length) + (i < total % sizes.length ? 1 : 0)]));
 export const toForm = (p) => ({ supplier: "", variant_map: {}, print_files: {}, custom_images: [], ...p,
+  section: sectionOf(p), category: categoryOf(p),
   size_stock: p.size_stock && Object.keys(p.size_stock).length ? p.size_stock : p.sizes?.length ? splitStock(p.stock || 0, p.sizes) : {}, price: (p.price_cents / 100).toString(), compare: p.compare_at_cents ? (p.compare_at_cents / 100).toString() : "", tags: (p.tags || []).join(", ") });
 
 export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
@@ -156,7 +158,16 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
           <Field label="Stock" hint={f.sizes.length ? "Total of all sizes — set stock per size below" : ""}>
             <input type="number" className={inputCls} disabled={f.sizes.length > 0} value={f.sizes.length ? f.sizes.reduce((a, s) => a + (parseInt(f.size_stock[s]) || 0), 0) : f.stock} onChange={(e) => up("stock", e.target.value)} data-testid="product-form-stock-input" />
           </Field>
-          <Field label="Category"><input className={inputCls} value={f.category} onChange={(e) => up("category", e.target.value)} data-testid="product-form-category-input" /></Field>
+          <Field label="Section" hint="Heritage is the current range; Collections for later drops">
+            <select className={inputCls} value={f.section || DEFAULT_SECTION} onChange={(e) => up("section", e.target.value)} data-testid="product-form-section-select">
+              {SECTIONS.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </Field>
+          <Field label="Category">
+            <select className={inputCls} value={f.category} onChange={(e) => up("category", e.target.value)} data-testid="product-form-category-select">
+              {CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </Field>
           <Field label="Drop label" hint="e.g. DROP 01, NEW, LIMITED"><input className={inputCls} value={f.drop_label} onChange={(e) => up("drop_label", e.target.value)} data-testid="product-form-drop-input" /></Field>
           <Field label="Tags (comma separated)"><input className={inputCls} value={f.tags} onChange={(e) => up("tags", e.target.value)} data-testid="product-form-tags-input" /></Field>
           <Field label="Materials"><input className={inputCls} value={f.materials} onChange={(e) => up("materials", e.target.value)} data-testid="product-form-materials-input" /></Field>

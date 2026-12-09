@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Search } from "lucide-react";
 import { useStore } from "@/context/StoreContext";
 import { api, mediaUrl, money } from "@/lib/api";
-import { categoriesOf, featuredProduct, filterProducts, groupByCategory, sortProducts } from "@/lib/shop";
+import { DEFAULT_SECTION, categoryCounts, featuredProduct, groupedProducts, filterProducts, sectionsOf, sortProducts } from "@/lib/shop";
 import { ProductCard } from "@/components/store/ProductCard";
 import { Stage } from "@/components/game/Stage";
 import { LevelHead } from "@/components/game/LevelHead";
@@ -24,19 +24,35 @@ export function ShopSection({ products: productsProp }) {
   const { settings } = useStore();
   const loaded = useProducts(productsProp === undefined);
   const products = productsProp !== undefined ? productsProp : loaded;
+  const [section, setSection] = useState(DEFAULT_SECTION);
   const [cat, setCat] = useState("all");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState("featured");
-  const cats = useMemo(() => ["all", ...categoriesOf(products)], [products]);
-  const rails = useMemo(() => groupByCategory(products), [products]);
-  const featured = useMemo(() => featuredProduct(products), [products]);
-  const shown = useMemo(() => sortProducts(filterProducts(products, { category: cat, query: q }), sort), [products, cat, q, sort]);
+  const sections = useMemo(() => sectionsOf(products), [products]);
+  const inSection = useMemo(() => filterProducts(products, { section }), [products, section]);
+  const cats = useMemo(() => [{ category: "all", count: inSection.length }, ...categoryCounts(inSection)], [inSection]);
+  const featured = useMemo(() => featuredProduct(inSection), [inSection]);
+  const shown = useMemo(() => sortProducts(filterProducts(products, { section, category: cat, query: q }), sort), [products, section, cat, q, sort]);
+  const grouped = cat === "all" && !q.trim() && sort === "featured";
+  const groups = useMemo(() => (grouped ? groupedProducts(shown) : []), [grouped, shown]);
   const filtered = cat !== "all" || q.trim() !== "" || sort !== "featured";
   const clearFilters = () => { setCat("all"); setQ(""); setSort("featured"); };
+  const pickSection = (next) => { setSection(next); setCat("all"); };
   return (
     <Stage id="shop" testid="shop-section">
       <div className="mb-10 flex flex-col gap-6">
         <LevelHead title="Shop" sub="Clothing and pieces, made to order. Search, filter, bag one to clear the stage." />
+        {products?.length > 0 && (
+          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Shop sections" data-testid="shop-section-tabs">
+            {[...sections, { section: "all", count: products.length }].map(({ section: name, count }) => (
+              <button key={name} role="tab" aria-selected={section === name} onClick={() => pickSection(name)}
+                data-testid={`section-tab-${name.toLowerCase().replace(/\s+/g, "-")}`}
+                className={`border px-5 py-2.5 font-heading text-sm font-black uppercase tracking-widest transition-colors ${section === name ? "border-[var(--accent)] bg-accent text-[#08080A]" : "border-[var(--line)] hover:border-white"}`}>
+                {name === "all" ? "All" : name} <span className="font-mono text-[11px] font-normal">({count})</span>
+              </button>
+            ))}
+          </div>
+        )}
         {featured && (
           <section aria-label="Featured drop" data-testid="featured-drop" className="relative overflow-hidden border border-[var(--line)] bg-[var(--card)]">
             <div className="grid lg:grid-cols-2">
@@ -62,22 +78,6 @@ export function ShopSection({ products: productsProp }) {
             <a href="#drop-alert" className="mt-5 inline-block bg-accent px-6 py-3 font-heading text-sm font-black uppercase tracking-widest text-[#08080A]">Get drop alerts</a>
           </section>
         )}
-        {rails.map(({ category, items }) => (
-          <section key={category} aria-label={`${category} rail`} data-testid={`category-rail-${category}`} className="mt-4">
-            <div className="mb-4 flex items-baseline justify-between gap-4">
-              <h2 className="font-display text-3xl uppercase sm:text-4xl">{category}</h2>
-              <p className="font-mono text-[11px] uppercase tracking-widest text-[var(--muted-ink)]">{items.length} pieces</p>
-            </div>
-            <div className="flex snap-x snap-mandatory gap-5 overflow-x-auto pb-4 motion-reduce:scroll-auto" role="list" aria-label={`${category} products`}>
-              {items.map((p, i) => (
-                <div key={p.id} role="listitem" className="w-[78vw] max-w-[320px] shrink-0 snap-start sm:w-[300px]">
-                  <ProductCard p={p} index={i} />
-                </div>
-              ))}
-            </div>
-          </section>
-        ))}
-        {products?.length > 0 && <h2 id="all-products" className="scroll-mt-28 font-display text-3xl uppercase sm:text-4xl">All products</h2>}
         {products?.length > 0 && (
           <div className="flex flex-col gap-4" data-testid="shop-controls">
             <div className="flex flex-wrap items-center gap-2">
@@ -102,12 +102,12 @@ export function ShopSection({ products: productsProp }) {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by category">
-              {cats.map((c) => (
+              {cats.map(({ category: c, count }) => (
                 <button key={c} onClick={() => setCat(c)} data-testid={`category-filter-${c}`} aria-pressed={cat === c}
-                  className={`border px-4 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors ${cat === c ? "border-[var(--accent)] bg-accent text-[#08080A]" : "border-[var(--line)] hover:border-white"}`}>{c === "all" ? "All products" : c}</button>
+                  className={`border px-4 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors ${cat === c ? "border-[var(--accent)] bg-accent text-[#08080A]" : "border-[var(--line)] hover:border-white"}`}>{c === "all" ? "All products" : c} ({count})</button>
               ))}
               <p className="ml-auto font-mono text-[11px] uppercase tracking-widest text-[var(--muted-ink)]" aria-live="polite" data-testid="shop-result-count">
-                {shown.length} of {products.length} {products.length === 1 ? "piece" : "pieces"}
+                {shown.length} of {inSection.length} {inSection.length === 1 ? "piece" : "pieces"}{section !== "all" ? ` in ${section}` : ""}
               </p>
             </div>
           </div>
@@ -116,16 +116,32 @@ export function ShopSection({ products: productsProp }) {
       {products === null ? (
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="aspect-[3/4] animate-pulse bg-[var(--card)]" />)}</div>
       ) : products.length === 0 ? null : (
+        grouped && shown.length ? (
+          <div className="flex flex-col gap-12" data-testid="product-groups">
+            {groups.map(({ category, count, items }) => (
+              <section key={category} aria-label={category} data-testid={`product-group-${category}`}>
+                <div className="mb-4 flex items-baseline justify-between gap-4 border-b border-[var(--line)] pb-2">
+                  <h3 className="font-display text-2xl uppercase sm:text-3xl">{category}</h3>
+                  <button onClick={() => setCat(category)} className="font-mono text-[11px] uppercase tracking-widest text-[var(--muted-ink)] hover:text-white" data-testid={`group-view-${category}`}>{count} {count === 1 ? "piece" : "pieces"} · View</button>
+                </div>
+                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-12">
+                  {items.map((p, i) => <ProductCard key={p.id} p={p} index={i} />)}
+                </div>
+              </section>
+            ))}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-12" data-testid="product-grid">
           {shown.map((p, i) => <ProductCard key={p.id} p={p} index={i} big={i === 0 && p.featured && shown.length > 2 && sort === "featured"} />)}
           {!shown.length && (
             <div className="border border-dashed border-[var(--line)] p-8 text-center lg:col-span-12" data-testid="shop-empty-state">
-              <p className="font-heading text-xl font-black uppercase">Nothing matches that search</p>
+              <p className="font-heading text-xl font-black uppercase">{inSection.length === 0 ? `No pieces in ${section} yet` : "Nothing matches that search"}</p>
               <p className="mt-2 font-mono text-xs text-[var(--muted-ink)]">Try a different word or category — the full range is still here.</p>
               <button onClick={clearFilters} className="mt-4 border border-[var(--accent)] px-4 py-2 font-mono text-[11px] uppercase tracking-widest text-accent transition-colors hover:bg-accent hover:text-[#08080A]" data-testid="shop-empty-clear">Show all products</button>
             </div>
           )}
         </div>
+        )
       )}
     </Stage>
   );

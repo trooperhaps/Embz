@@ -35,9 +35,10 @@ import mailchimp
 import payments
 import printful
 from ai_features import FEATURES
-from core import (SUPPLIERS, DatabaseNotConfigured, Product, admin_token_queries, check_code,
-                  clean_image_list, create_admin_session, db, effective_images, normalize_stock, now_iso, publish_errors,
-                  rate_limit, require_admin)
+from core import (DEFAULT_SECTION, PRODUCT_CATEGORIES, PRODUCT_SECTIONS, SUPPLIERS, DatabaseNotConfigured,
+                  Product, admin_token_queries, check_code, clean_image_list,
+                  create_admin_session, db, effective_images, normalize_category, normalize_section,
+                  normalize_stock, now_iso, product_taxonomy, publish_errors, rate_limit, require_admin)
 from settings_store import admin_view, get_settings, public_view, save_settings
 from storage import APP_NAME, MIME_TYPES, get_object, put_object, upload_limit
 
@@ -169,7 +170,7 @@ async def readiness():
 # ---------- public ----------
 PUBLIC_PRODUCT_FIELDS = {
     "_id": 0, "id": 1, "name": 1, "description": 1, "price_cents": 1, "compare_at_cents": 1,
-    "images": 1, "custom_images": 1, "sizes": 1, "colors": 1, "tags": 1, "category": 1, "stock": 1, "size_stock": 1,
+    "images": 1, "custom_images": 1, "sizes": 1, "colors": 1, "tags": 1, "section": 1, "category": 1, "stock": 1, "size_stock": 1,
     "status": 1, "featured": 1, "drop_label": 1, "materials": 1, "fit_notes": 1, "created_at": 1, "updated_at": 1,
 }
 @api.get("/settings/public")
@@ -178,10 +179,12 @@ async def settings_public():
 
 
 def public_product(p: dict) -> dict:
-    """Public view: custom operator images first, then supplier images."""
+    """Public view: custom images first; legacy docs default to Heritage
+    with a canonical category so they land in the right shop tab/filter."""
     out = dict(p)
     out["custom_images"] = clean_image_list(p.get("custom_images"))
     out["images"] = effective_images(p)
+    out["section"], out["category"] = product_taxonomy(p.get("name") or "", p.get("section"), p.get("category"))
     return out
 
 
@@ -213,15 +216,31 @@ async def find_product(pid: str, projection=None) -> dict | None:
     return with_product_id(doc)
 
 
+@api.get("/products/taxonomy")
+async def taxonomy_view():
+    """Shop tabs/filters in display order, Heritage first."""
+    return {"sections": list(PRODUCT_SECTIONS), "categories": list(PRODUCT_CATEGORIES),
+            "default_section": DEFAULT_SECTION}
+
+
 @api.get("/products")
-async def list_products(category: str | None = Query(None, max_length=80), q: str | None = Query(None, max_length=120)):
+async def list_products(category: str | None = Query(None, max_length=80),
+                        section: str | None = Query(None, max_length=80),
+                        q: str | None = Query(None, max_length=120)):
     f: dict = {"status": "active"}
-    if category:
-        f["category"] = category
     if q:
         f["name"] = {"$regex": re.escape(q), "$options": "i"}
     rows = await db.products.find(f, {**PUBLIC_PRODUCT_FIELDS, "_id": 1}).sort([("featured", -1), ("created_at", -1)]).to_list(500)
-    return [public_product(with_product_id(r)) for r in rows]
+    out = [public_product(with_product_id(r)) for r in rows]
+    # Filter on normalised taxonomy: legacy docs (no section, category
+    # "apparel"/"Blankets") match Heritage / their real category.
+    if section:
+        want = normalize_section(section)
+        out = [r for r in out if r["section"] == want]
+    if category:
+        want = normalize_category(category)
+        out = [r for r in out if r["category"] == want]
+    return out
 
 
 @api.get("/products/{pid}")
@@ -318,12 +337,35 @@ async def features():
 @admin.get("/products")
 async def admin_products():
     rows = await db.products.find({"status": {"$ne": "archived"}}).sort("created_at", -1).to_list(1000)
-    return [with_product_id(r) for r in rows]
+    out = []
+    for r in rows:
+        r = with_product_id(r)
+        r["section"], r["category"] = product_taxonomy(r.get("name") or "", r.get("section"), r.get("category"))
+        out.append(r)
+    return out
+
+
+@admin.post("/products/assign-heritage")
+async def assign_all_to_heritage():
+    """Bulk-assign every existing (non-archived) product to Heritage and
+    canonicalise its category. Idempotent; safe to run repeatedly."""
+    rows = await db.products.find({"status": {"$ne": "archived"}},
+                                  {"_id": 1, "name": 1, "section": 1, "category": 1}).to_list(2000)
+    updated = 0
+    for row in rows:
+        _, category = product_taxonomy(row.get("name") or "", row.get("section"), row.get("category"))
+        if row.get("section") != DEFAULT_SECTION or row.get("category") != category:
+            await db.products.update_one({"_id": row["_id"]},
+                                         {"$set": {"section": DEFAULT_SECTION, "category": category,
+                                                   "updated_at": now_iso()}})
+            updated += 1
+    return {"ok": True, "section": DEFAULT_SECTION, "matched": len(rows), "updated": updated}
 
 
 class ProductCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    category: str = Field(default="apparel", max_length=80)
+    section: str = Field(default=DEFAULT_SECTION, max_length=80)
+    category: str = Field(default="Accessories", max_length=80)
     price_cents: int | None = Field(default=None, ge=50)
     price: float | None = Field(default=None, gt=0)  # dollars, alternative to price_cents
     compare_at_cents: int | None = None
@@ -353,7 +395,7 @@ async def create_product(body: ProductCreate):
     if not price_cents or price_cents < 50:
         raise HTTPException(400, "A price of at least 0.50 is required")
     sizes = [s.strip() for s in body.sizes if isinstance(s, str) and s.strip()]
-    product = Product(name=body.name.strip(), category=body.category.strip() or "apparel",
+    product = Product(name=body.name.strip(), section=body.section, category=body.category,
                       price_cents=price_cents, compare_at_cents=body.compare_at_cents,
                       description=body.description, sizes=sizes, no_size=body.no_size,
                       colors=[c for c in body.colors if isinstance(c, dict) and c.get("name")],

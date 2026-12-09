@@ -1,4 +1,5 @@
 import hashlib
+import re
 import hmac
 import os
 import secrets
@@ -117,6 +118,91 @@ def effective_images(product: dict) -> list[str]:
     return out
 
 
+# ---------- product taxonomy ----------
+# Sections are the top-level shop tabs (Heritage first, the owner's current
+# range); categories are the product-type filters inside a section.
+PRODUCT_SECTIONS = ("Heritage", "Collections")
+DEFAULT_SECTION = "Heritage"
+PRODUCT_CATEGORIES = ("Hoodies", "Singlets", "Tees", "Drinkware", "Bags",
+                      "Home & Living", "Footwear", "Headwear", "Accessories")
+# Full taxonomy in display order: Heritage, categories..., Collections.
+PRODUCT_TAXONOMY = (PRODUCT_SECTIONS[0], *PRODUCT_CATEGORIES, PRODUCT_SECTIONS[1])
+
+_CATEGORY_ALIASES = {
+    "hoodie": "Hoodies", "hoodies": "Hoodies", "sweatshirt": "Hoodies", "sweatshirts": "Hoodies",
+    "singlet": "Singlets", "singlets": "Singlets", "tank": "Singlets", "tank top": "Singlets",
+    "tank tops": "Singlets", "vest": "Singlets",
+    "tee": "Tees", "tees": "Tees", "t-shirt": "Tees", "t-shirts": "Tees", "tshirt": "Tees",
+    "shirt": "Tees", "shirts": "Tees", "top": "Tees", "tops": "Tees",
+    "drinkware": "Drinkware", "mug": "Drinkware", "mugs": "Drinkware", "cup": "Drinkware",
+    "cups": "Drinkware", "bottle": "Drinkware", "bottles": "Drinkware", "tumbler": "Drinkware",
+    "bag": "Bags", "bags": "Bags", "tote": "Bags", "tote bag": "Bags", "backpack": "Bags",
+    "duffel": "Bags", "duffel bag": "Bags",
+    "home & living": "Home & Living", "home and living": "Home & Living", "home": "Home & Living",
+    "blanket": "Home & Living", "blankets": "Home & Living", "throw": "Home & Living",
+    "pillow": "Home & Living", "cushion": "Home & Living", "poster": "Home & Living",
+    "canvas": "Home & Living", "wall art": "Home & Living", "towel": "Home & Living",
+    "footwear": "Footwear", "shoe": "Footwear", "shoes": "Footwear", "sneakers": "Footwear",
+    "canvas shoes": "Footwear", "socks": "Footwear",
+    "headwear": "Headwear", "cap": "Headwear", "caps": "Headwear", "hat": "Headwear",
+    "hats": "Headwear", "beanie": "Headwear", "beanies": "Headwear",
+    "accessories": "Accessories", "accessory": "Accessories", "apparel": "Accessories",
+    "clothing": "Accessories", "other": "Accessories",
+}
+# Name keywords used when a stored category is missing/unknown (legacy docs).
+_CATEGORY_NAME_RULES = (
+    ("Singlets", ("singlet", "tank top", "tank")),
+    ("Hoodies", ("hoodie", "hooded", "sweatshirt", "crewneck", "pullover")),
+    ("Drinkware", ("mug", "water bottle", "bottle", "tumbler", "cup")),
+    ("Bags", ("tote bag", "tote", "backpack", "duffel", "bag")),
+    ("Home & Living", ("blanket", "throw", "quilt", "duvet", "pillow", "cushion", "poster", "canvas print", "towel")),
+    ("Footwear", ("canvas shoes", "shoes", "sneakers", "socks")),
+    ("Headwear", ("cap", "hat", "beanie", "snapback")),
+    ("Tees", ("t-shirt", "tshirt", "tee", "shirt")),
+)
+
+
+def normalize_section(value) -> str:
+    """Canonical section; anything missing/unknown is Heritage (current range)."""
+    if isinstance(value, str):
+        for section in PRODUCT_SECTIONS:
+            if value.strip().lower() == section.lower():
+                return section
+    return DEFAULT_SECTION
+
+
+def normalize_category(value, name: str = "") -> str:
+    """Canonical category from a stored value, falling back to the name."""
+    if isinstance(value, str) and value.strip().lower() in _CATEGORY_ALIASES:
+        return _CATEGORY_ALIASES[value.strip().lower()]
+    low = (name or "").lower()
+    for category, words in _CATEGORY_NAME_RULES:
+        if any(re.search(rf"\b{re.escape(w)}\b", low) for w in words):
+            return category
+    return "Accessories"
+
+
+def product_taxonomy(name: str = "", section=None, category=None) -> tuple[str, str]:
+    """(section, category) for any stored/legacy product.
+
+    A specific category implied by the name (Mug, Singlet, Blanket...) wins
+    over generic buckets (apparel/Accessories/blank) so products are properly
+    categorised, never dumped in Accessories. An explicit specific category
+    chosen by the operator is always kept."""
+    raw = str(category or "").strip().lower()
+    canonical = _CATEGORY_ALIASES.get(raw)
+    if canonical and canonical != "Accessories":
+        return normalize_section(section), canonical
+    return normalize_section(section), normalize_category("", name)
+
+
+def category_aliases(category: str) -> list[str]:
+    """Stored values that should match a canonical category filter."""
+    canonical = normalize_category(category)
+    return sorted({canonical, *(a for a, c in _CATEGORY_ALIASES.items() if c == canonical)})
+
+
+
 class Product(BaseDocument):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
@@ -129,7 +215,8 @@ class Product(BaseDocument):
     no_size: bool = False
     colors: list[Color] = []
     tags: list[str] = []
-    category: str = "apparel"
+    section: str = DEFAULT_SECTION
+    category: str = "Accessories"
     stock: int = Field(default=0, ge=0)
     size_stock: dict[str, int] = {}
     supplier: str = ""
@@ -145,10 +232,30 @@ class Product(BaseDocument):
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)
 
+    @field_validator("section", mode="before")
+    @classmethod
+    def clean_section(cls, value):
+        return normalize_section(value)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def clean_category(cls, value):
+        return normalize_category(value)
+
     @field_validator("custom_images", mode="before")
     @classmethod
     def clean_custom_images(cls, value):
         return clean_image_list(value)
+
+    @model_validator(mode="before")
+    @classmethod
+    def taxonomy_from_name(cls, data):
+        # Legacy/unknown category (e.g. "apparel") falls back to the name,
+        # so "... Singlet" becomes Singlets; explicit categories are kept.
+        if isinstance(data, dict):
+            _, category = product_taxonomy(str(data.get("name") or ""), data.get("section"), data.get("category"))
+            data = {**data, "category": category}
+        return data
 
     @model_validator(mode="after")
     def compare_at_not_below_price(self):

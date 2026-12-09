@@ -143,10 +143,14 @@ async def detail(p: str, ext: str) -> dict:
 
 
 CATEGORY_RULES = (
-    ("Blankets", ("blanket", "throw", "quilt", "duvet")),
+    ("Singlets", ("singlet", "tank top", "tank")),
     ("Hoodies", ("hoodie", "hooded", "sweatshirt", "crewneck", "pullover")),
-    ("Tees", ("t-shirt", "tshirt", "tee", "shirt", "tank", "crop top")),
-    ("Accessories", ("cap", "hat", "beanie", "bag", "tote", "mug", "phone case", "poster", "sticker", "socks", "scarf")),
+    ("Drinkware", ("mug", "water bottle", "bottle", "tumbler", "cup")),
+    ("Bags", ("tote bag", "tote", "backpack", "duffel", "bag")),
+    ("Home & Living", ("blanket", "throw", "quilt", "duvet", "pillow", "cushion", "poster", "canvas print", "towel")),
+    ("Footwear", ("canvas shoes", "shoes", "sneakers", "socks")),
+    ("Headwear", ("snapback", "cap", "hat", "beanie")),
+    ("Tees", ("t-shirt", "tshirt", "tee", "shirt", "crop top")),
 )
 TAG_KEYWORDS = ("all-over print", "oversized", "drop-shoulder", "unisex", "graphic", "vintage",
                 "streetwear", "hoodie", "blanket", "t-shirt", "tee", "cap", "tote", "mug")
@@ -157,7 +161,7 @@ def infer_category(name: str) -> str:
     for category, words in CATEGORY_RULES:
         if any(re.search(rf"\b{re.escape(w)}\b", low) for w in words):
             return category
-    return "Apparel"
+    return "Accessories"
 
 
 def infer_tags(name: str) -> list[str]:
@@ -177,7 +181,7 @@ def generic_description(name: str) -> str:
 # Owner pricing decision (2026-12-09): tees A$49.95, hoodies A$89.95.
 # Other categories keep the markup-derived price but are flagged
 # needs_price so the operator reviews them before publishing.
-CATEGORY_PRICE_CENTS = {"Tees": 4995, "Hoodies": 8995}
+CATEGORY_PRICE_CENTS = {"Tees": 4995, "Singlets": 4995, "Hoodies": 8995}
 
 
 def category_price(name: str) -> tuple[str, int | None]:
@@ -210,7 +214,7 @@ async def import_one(prov: str, ext: str, markup: float) -> str:
     if existing:
         # Resync refreshes supplier shape (images/variants/sizes/colours/stock
         # shape) but never overwrites operator price, description, category,
-        # tags, status or custom_images (operator image overrides).
+        # tags, status, section or custom_images (operator overrides).
         old_stock = existing.get("size_stock") or {}
         size_stock = {z: int(old_stock.get(z, 999)) for z in s["sizes"]}
         stock = sum(size_stock.values()) if size_stock else int(existing.get("stock") or 999)
