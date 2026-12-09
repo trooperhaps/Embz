@@ -27,6 +27,7 @@ export function Footer() {
           {[["Shipping", "/shipping"], ["Returns", "/returns"], ["Privacy", "/privacy"], ["Terms", "/terms"], ["Contact", "/contact"]].map(([label, to]) => (
             <Link key={to} to={to} className="block text-[var(--ink2)] hover:text-white" data-testid={`footer-link-${label.toLowerCase()}`}>{label}</Link>
           ))}
+          <Link to="/admin" className="block pt-6 font-bold text-white hover:text-accent" data-testid="footer-admin-link">Admin</Link>
           <p className="pt-6 text-[10px] text-[var(--muted-ink)]">© {new Date().getFullYear()} {settings.brand.name}</p>
         </div>
       </div>
