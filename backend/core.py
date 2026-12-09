@@ -192,6 +192,33 @@ class Order(BaseDocument):
     updated_at: str = Field(default_factory=now_iso)
 
 
+async def _bump_counter(collection, key: str, bucket: int, cap: int, window_seconds: int) -> int:
+    """Atomically increment a fixed-window counter; returns the new count."""
+    update = [{"$set": {
+        "attempts": {"$cond": [{"$eq": ["$bucket", bucket]},
+                                {"$min": [cap, {"$add": ["$attempts", 1]}]}, 1]},
+        "bucket": bucket,
+        "expires_at": now() + timedelta(seconds=window_seconds),
+    }}]
+    try:
+        count = await collection.find_one_and_update(
+            {"_id": key}, update, upsert=True, return_document=ReturnDocument.AFTER)
+    except DuplicateKeyError:
+        count = await collection.find_one_and_update(
+            {"_id": key}, update, return_document=ReturnDocument.AFTER)
+    return int(count["attempts"]) if count else cap
+
+
+async def rate_limit(scope: str, ip: str, limit: int, window_seconds: int = 600, database=None) -> None:
+    """Conservative fixed-window limit per client IP for public writes.
+    Never use caller-provided forwarding headers as the counter key."""
+    bucket = int(now().timestamp()) // window_seconds
+    key = hashlib.sha256(f"{scope}:{ip}".encode()).hexdigest()
+    attempts = await _bump_counter((database or db).rate_limits, key, bucket, limit + 1, window_seconds)
+    if attempts > limit:
+        raise HTTPException(429, "Too many requests. Try again in a few minutes.")
+
+
 # Use one atomic MongoDB counter per client in each fixed 10-minute window.
 # Never use caller-provided forwarding headers as the counter key.
 async def check_code(code: str, ip: str) -> None:
@@ -200,25 +227,19 @@ async def check_code(code: str, ip: str) -> None:
         raise HTTPException(503, "Admin access is not configured")
     bucket = int(now().timestamp()) // 600
     client_id = hashlib.sha256(ip.encode()).hexdigest()
-    query = {"_id": client_id}
-    update = [{"$set": {
-        "attempts": {"$cond": [{"$eq": ["$bucket", bucket]},
-                                {"$min": [9, {"$add": ["$attempts", 1]}]}, 1]},
-        "bucket": bucket,
-    }}]
-    try:
-        count = await db.admin_login_attempts.find_one_and_update(
-            query, update, upsert=True, return_document=ReturnDocument.AFTER
-        )
-    except DuplicateKeyError:
-        # Two first attempts can race to create the same counter.
-        count = await db.admin_login_attempts.find_one_and_update(
-            query, update, return_document=ReturnDocument.AFTER
-        )
-    if not count or count["attempts"] > 8:
+    attempts = await _bump_counter(db.admin_login_attempts, client_id, bucket, 9, 600)
+    if attempts > 8:
         raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
     if not hmac.compare_digest(code.encode(), expected.encode()):
+        # Global failure backoff: distributed guessing trips a shared ceiling
+        # even when each source stays under its own limit.
+        failures = await _bump_counter(db.admin_login_attempts, "global", bucket, 201, 600)
+        if failures > 200:
+            raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
         raise HTTPException(401, "Access denied")
+    # Success clears this client's counter so a legitimate operator is not
+    # locked out by earlier typos.
+    await db.admin_login_attempts.delete_one({"_id": client_id})
 
 
 def admin_token_queries(token: str) -> dict:
@@ -230,8 +251,9 @@ def admin_token_queries(token: str) -> dict:
 async def create_admin_session() -> str:
     token = secrets.token_urlsafe(32)
     digest, _ = admin_token_queries(token)["token"]["$in"]
+    expiry = now() + timedelta(days=7)
     await db.admin_sessions.insert_one(
-        {"token": digest, "expires_at": (now() + timedelta(days=7)).isoformat()}
+        {"token": digest, "expires_at": expiry.isoformat(), "expires_at_dt": expiry}
     )
     return token
 

@@ -32,7 +32,7 @@ import payments
 import printful
 from ai_features import FEATURES
 from core import (SUPPLIERS, DatabaseNotConfigured, Product, admin_token_queries, check_code,
-                  create_admin_session, db, normalize_stock, now_iso, require_admin)
+                  create_admin_session, db, normalize_stock, now_iso, rate_limit, require_admin)
 from settings_store import admin_view, get_settings, public_view, save_settings
 from storage import APP_NAME, MIME_TYPES, get_object, put_object, upload_limit
 
@@ -44,16 +44,30 @@ for noisy_logger in ("httpx", "httpx2", "httpcore", "stripe"):
 logging.getLogger("uvicorn.access").disabled = True
 
 INDEXES: dict[str, list[IndexModel]] = {
-    "products": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status_created")],
+    "products": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status_created"),
+                 # One live record per supplier product; archived copies excluded so cleanup/re-import still works.
+                 IndexModel([("source.provider", ASCENDING), ("source.external_id", ASCENDING)], name="source_external_unique", unique=True,
+                            partialFilterExpression={"status": {"$ne": "archived"}, "source.provider": {"$type": "string", "$gt": ""},
+                                                     "source.external_id": {"$type": "string", "$gt": ""}})],
     "orders": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("session_id", ASCENDING)], name="session_id"),
                IndexModel([("checkout_key", ASCENDING)], name="checkout_key", unique=True,
                           partialFilterExpression={"checkout_key": {"$type": "string", "$gt": ""}}),
-               IndexModel([("created_at", DESCENDING)], name="created_desc"), IndexModel([("stripe_payment_intent_id", ASCENDING)], name="pi")],
-    "events": [IndexModel([("type", ASCENDING), ("at", DESCENDING)], name="type_at")],
-    "admin_sessions": [IndexModel([("token", ASCENDING)], name="token", unique=True)],
+               IndexModel([("created_at", DESCENDING)], name="created_desc"), IndexModel([("stripe_payment_intent_id", ASCENDING)], name="pi"),
+               IndexModel([("track_token", ASCENDING)], name="track_token", unique=True,
+                          partialFilterExpression={"track_token": {"$type": "string", "$gt": ""}})],
+    "events": [IndexModel([("type", ASCENDING), ("at", DESCENDING)], name="type_at"),
+               IndexModel([("visitor", ASCENDING), ("type", ASCENDING), ("at", DESCENDING)], name="visitor_type_at")],
+    "admin_sessions": [IndexModel([("token", ASCENDING)], name="token", unique=True),
+                       IndexModel([("expires_at_dt", ASCENDING)], name="expires_ttl", expireAfterSeconds=0)],
+    # expires_at is a BSON datetime on counters; TTL only fires on datetime
+    # values, so legacy string-dated session docs are untouched by the TTL.
+    "admin_login_attempts": [IndexModel([("expires_at", ASCENDING)], name="expires_ttl", expireAfterSeconds=0)],
+    "rate_limits": [IndexModel([("expires_at", ASCENDING)], name="expires_ttl", expireAfterSeconds=0)],
+    "settings": [IndexModel([("key", ASCENDING)], name="key", unique=True)],
     "ai_messages": [IndexModel([("session_id", ASCENDING), ("at", ASCENDING)], name="session_at")],
     "ai_sessions": [IndexModel([("id", ASCENDING)], name="id", unique=True)],
-    "files": [IndexModel([("storage_path", ASCENDING)], name="path")],
+    "files": [IndexModel([("storage_path", ASCENDING)], name="path", unique=True,
+                          partialFilterExpression={"storage_path": {"$type": "string", "$gt": ""}})],
     "subscribers": [IndexModel([("email", ASCENDING)], name="email", unique=True)],
     "discount_codes": [IndexModel([("code", ASCENDING)], name="code", unique=True), IndexModel([("visitor", ASCENDING)], name="visitor")],
     "scores": [IndexModel([("visitor", ASCENDING)], name="visitor", unique=True), IndexModel([("score", DESCENDING)], name="score_desc")],
@@ -81,7 +95,11 @@ async def lifespan(_app: FastAPI):
         db.close()
 
 
-app = FastAPI(lifespan=lifespan, debug=False)
+_PRODUCTION = os.getenv("VERCEL_ENV") == "production"
+app = FastAPI(lifespan=lifespan, debug=False,
+              docs_url=None if _PRODUCTION else "/docs",
+              redoc_url=None if _PRODUCTION else "/redoc",
+              openapi_url=None if _PRODUCTION else "/openapi.json")
 
 
 @app.exception_handler(RequestValidationError)
@@ -188,7 +206,8 @@ class TrackEvent(BaseModel):
 
 
 @api.post("/track")
-async def track(e: TrackEvent):
+async def track(e: TrackEvent, request: Request):
+    await rate_limit("track", request.client.host if request.client else "unknown", 120)
     if e.type not in ("page_view", "product_view", "add_to_cart"):
         raise HTTPException(400, "Unknown event")
     await db.events.insert_one({**e.model_dump(), "at": now_iso()})
@@ -200,7 +219,8 @@ class Subscribe(BaseModel):
 
 
 @api.post("/subscribe")
-async def subscribe(s: Subscribe):
+async def subscribe(s: Subscribe, request: Request):
+    await rate_limit("subscribe", request.client.host if request.client else "unknown", 5)
     await db.subscribers.update_one({"email": s.email.lower()}, {"$setOnInsert": {"email": s.email.lower(), "at": now_iso()}}, upsert=True)
     try:
         await asyncio.wait_for(mailchimp.sync_one(s.email.lower()), timeout=12)
@@ -362,7 +382,8 @@ class ScoreIn(BaseModel):
 
 
 @api.post("/game/score")
-async def submit_score(s: ScoreIn):
+async def submit_score(s: ScoreIn, request: Request):
+    await rate_limit("score", request.client.host if request.client else "unknown", 20)
     name = re.sub(r"[^A-Z0-9]", "", s.name.upper())[:3]
     if len(name) < 2 or not (6 <= len(s.visitor) <= 64) or not (0 < s.score <= 100000):
         raise HTTPException(400, "Invalid score")
@@ -456,7 +477,7 @@ async def analytics(days: int = Query(14, ge=1, le=365)):
             t["revenue"] += i["quantity"] * i["unit_cents"]
     return {
         "revenue_cents": revenue, "orders": len(paid), "aov_cents": revenue // len(paid) if paid else 0,
-        "products": await db.products.count_documents({}), "active_products": await db.products.count_documents({"status": "active"}),
+        "products": await db.products.count_documents({"status": {"$ne": "archived"}}), "active_products": await db.products.count_documents({"status": "active"}),
         "subscribers": await db.subscribers.count_documents({}), "visitors": visitors,
         "funnel": [{"stage": "Page views", "value": views}, {"stage": "Product views", "value": pviews},
                    {"stage": "Add to cart", "value": carts}, {"stage": "Checkout", "value": checkouts},
@@ -464,7 +485,7 @@ async def analytics(days: int = Query(14, ge=1, le=365)):
         "conversion": round(len(recent_paid) / visitors * 100, 2) if visitors else 0,
         "series": list(series.values()),
         "top_products": sorted(top.values(), key=lambda x: -x["revenue"])[:5],
-        "low_stock": await db.products.find({"stock": {"$lte": (await get_settings())["commerce"]["low_stock_threshold"]}},
+        "low_stock": await db.products.find({"status": {"$ne": "archived"}, "stock": {"$lte": (await get_settings())["commerce"]["low_stock_threshold"]}},
                                             {"_id": 0, "id": 1, "name": 1, "stock": 1}).to_list(20),
     }
 

@@ -10,7 +10,7 @@ do not fake them to bypass preview safeguards.
 
 | Feature | Actual code variables |
 | --- | --- |
-| Store/data and admin | `MONGO_URL`, `DB_NAME`; `ADMIN_ACCESS_CODE` to sign in as admin |
+| Store/data and admin | `MONGO_URL` (preferred) or `MONGO_MONGODB_URI` (fallback when `MONGO_URL` is unset/empty), `DB_NAME`; `ADMIN_ACCESS_CODE` to sign in as admin |
 | Development origin | `CORS_ORIGINS` comma-separated exact origins (e.g. `http://localhost:3000`); `REACT_APP_BACKEND_URL=http://localhost:8000` for React development only. Omit both when deployed same-origin |
 | Stripe | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`. Use test values in Preview, scoped to the Preview branch being tested; never copy production values. Paid settlement needs MongoDB transaction support (Atlas, replica set or sharded cluster). Checkout fails closed unless store commerce currency is set to AUD in admin settings. Register the webhook at `/api/stripe/webhook` on the exact deployment origin, subscribed to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired` and `charge.refunded`; each environment needs its own endpoint secret. Only a signature-verified webhook settles an order — the payment success page is read-only |
 | Media | `EMERGENT_STORAGE_KEY` to read/write existing media with the connected provider; `INTEGRATION_PROXY_URL` optional provider endpoint override |

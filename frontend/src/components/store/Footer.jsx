@@ -1,4 +1,3 @@
-import { Link } from "react-router-dom";
 import { useStore } from "@/context/StoreContext";
 
 const LABELS = { instagram: "Instagram", tiktok: "TikTok", x: "X", facebook: "Facebook", youtube: "YouTube", pinterest: "Pinterest",
@@ -24,7 +23,6 @@ export function Footer() {
           <p className="text-accent">Info</p>
           {settings.brand.support_email && <a href={`mailto:${settings.brand.support_email}`} className="block text-[var(--ink2)] hover:text-white" data-testid="footer-support-email">{settings.brand.support_email}</a>}
           <a href="/#shop" className="block text-[var(--ink2)] hover:text-white">Shop</a>
-          <Link to="/admin/gate" className="block text-[var(--muted-ink)] hover:text-white" data-testid="footer-admin-link">Operator ⌁</Link>
           <p className="pt-6 text-[10px] text-[var(--muted-ink)]">© {new Date().getFullYear()} {settings.brand.name}</p>
         </div>
       </div>

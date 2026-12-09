@@ -11,7 +11,7 @@ DEFAULT_SETTINGS = {
         "manifesto": "We cut for the ones who move first. Limited runs, heavyweight fabrics, no restocks without reason.",
         "support_email": "",
         "logo_text": "EMBZ",
-        "announcement": "FREE SHIPPING OVER THE THRESHOLD // NEW DROPS ANNOUNCED HERE FIRST",
+        "announcement": "NEW DROPS ANNOUNCED HERE FIRST",
         "instagram_handle": "",
     },
     "hero": {
@@ -20,7 +20,7 @@ DEFAULT_SETTINGS = {
         "tagline": "Custom-designed streetwear engineered for presence. Every piece cut in small batches.",
         "cta_label": "ENTER THE DROP",
         "image_url": "https://images.unsplash.com/photo-1559697242-a465f2578a95?crop=entropy&cs=srgb&fm=jpg&q=85&w=1400",
-        "ticker": "LIMITED RUN // HEAVYWEIGHT COTTON // NO RESTOCKS // SHIPPED WORLDWIDE",
+        "ticker": "LIMITED RUN // HEAVYWEIGHT COTTON // NO RESTOCKS",
         "marquee_speed": 30,
         "show_countdown": False,
         "countdown_to": "",
@@ -43,11 +43,11 @@ DEFAULT_SETTINGS = {
         "mode": "dark",
     },
     "commerce": {
-        "currency": "usd",
+        "currency": "aud",
         "pod_markup": 2.5,
-        "shipping_flat_cents": 800,
-        "free_shipping_threshold_cents": 15000,
-        "shipping_countries": ["US", "CA", "GB", "IE", "AU", "NZ", "DE", "FR", "NL", "ES", "IT", "SE", "ZA"],
+        "shipping_flat_cents": 0,  # 0 = unconfigured; checkout fails closed until a real rate is set
+        "free_shipping_threshold_cents": 0,  # 0 = never free
+        "shipping_countries": ["AU"],
         "default_sizes": ["XS", "S", "M", "L", "XL", "XXL"],
         "low_stock_threshold": 5,
         "allow_backorder": False,

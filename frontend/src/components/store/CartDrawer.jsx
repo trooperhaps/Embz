@@ -34,7 +34,7 @@ export function CartDrawer() {
     catch (e) { toast.error(errMsg(e)); }
   };
   const c = settings?.commerce;
-  const cur = c?.currency || "usd";
+  const cur = c?.currency || "aud";
   const maxPct = settings?.rewards?.max_stack_percent ?? 50;
   const pct = Math.min(maxPct, codes.filter((d) => d.kind === "percent").reduce((a, d) => a + d.percent, 0));
   const afterPct = subtotal - Math.round((subtotal * pct) / 100);
