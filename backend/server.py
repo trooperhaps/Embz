@@ -13,6 +13,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, EmailStr, Field
+from bson import Binary
+from bson.errors import InvalidId
+from bson.objectid import ObjectId
 from pymongo.errors import PyMongoError
 from pymongo import ASCENDING, DESCENDING, IndexModel
 from starlette.concurrency import run_in_threadpool
@@ -89,6 +92,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "pod_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True)],
     "cron_runs": [IndexModel([("run_id", ASCENDING)], name="run_id", unique=True)],
     "ai_jobs": [IndexModel([("id", ASCENDING)], name="id", unique=True)],
+    "media": [IndexModel([("id", ASCENDING)], name="id", unique=True)],
 }
 
 
@@ -181,6 +185,34 @@ def public_product(p: dict) -> dict:
     return out
 
 
+def product_query(pid: str) -> dict:
+    """Match the app-level id, or a legacy Mongo _id for products created
+    before the id field existed (admin list strips _id, so the UI would
+    otherwise send 'undefined' and every lookup 404s)."""
+    clauses = [{"id": pid}]
+    try:
+        clauses.append({"_id": ObjectId(pid)})
+    except (InvalidId, TypeError):
+        pass
+    return {"$or": clauses} if len(clauses) > 1 else clauses[0]
+
+
+def with_product_id(doc: dict | None) -> dict | None:
+    if doc and not doc.get("id") and doc.get("_id") is not None:
+        doc = {**doc, "id": str(doc["_id"])}
+    if doc:
+        doc.pop("_id", None)
+    return doc
+
+
+async def find_product(pid: str, projection=None) -> dict | None:
+    doc = await db.products.find_one(product_query(pid), projection)
+    if doc and not doc.get("id"):
+        # Backfill the app id once so future lookups are direct.
+        await db.products.update_one({"_id": doc["_id"]}, {"$set": {"id": str(doc["_id"])}})
+    return with_product_id(doc)
+
+
 @api.get("/products")
 async def list_products(category: str | None = Query(None, max_length=80), q: str | None = Query(None, max_length=120)):
     f: dict = {"status": "active"}
@@ -188,20 +220,30 @@ async def list_products(category: str | None = Query(None, max_length=80), q: st
         f["category"] = category
     if q:
         f["name"] = {"$regex": re.escape(q), "$options": "i"}
-    rows = await db.products.find(f, PUBLIC_PRODUCT_FIELDS).sort([("featured", -1), ("created_at", -1)]).to_list(500)
-    return [public_product(r) for r in rows]
+    rows = await db.products.find(f, {**PUBLIC_PRODUCT_FIELDS, "_id": 1}).sort([("featured", -1), ("created_at", -1)]).to_list(500)
+    return [public_product(with_product_id(r)) for r in rows]
 
 
 @api.get("/products/{pid}")
 async def get_product(pid: str):
-    p = await db.products.find_one({"id": pid, "status": "active"}, PUBLIC_PRODUCT_FIELDS)
+    p = await db.products.find_one({**product_query(pid), "status": "active"}, {**PUBLIC_PRODUCT_FIELDS, "_id": 1})
     if not p:
         raise HTTPException(404, "Product not found")
-    return public_product(p)
+    return public_product(with_product_id(p))
 
 
 @api.get("/media/{path:path}")
 async def media(path: str):
+    # Mongo-stored fallback media: custom_images hold "<id>.<ext>".
+    media_id = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    if "/" not in path.strip("/"):
+        rec = await db.media.find_one({"id": media_id})
+        if rec and rec.get("content_type") in set(MIME_TYPES.values()):
+            data = bytes(rec.get("data") or b"")
+            if data:
+                return Response(content=data, media_type=rec["content_type"],
+                                headers={"Cache-Control": "public, max-age=31536000, immutable",
+                                         "Content-Length": str(len(data))})
     rec = await db.files.find_one({"storage_path": path, "is_deleted": False,
                                    "content_type": {"$in": list(set(MIME_TYPES.values()))}})
     if not rec:
@@ -275,12 +317,58 @@ async def features():
 
 @admin.get("/products")
 async def admin_products():
-    return await db.products.find({"status": {"$ne": "archived"}}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    rows = await db.products.find({"status": {"$ne": "archived"}}).sort("created_at", -1).to_list(1000)
+    return [with_product_id(r) for r in rows]
 
 
-@admin.post("/products")
-async def create_product():
-    raise HTTPException(400, "Products are designed in your print-on-demand store — import them from Products → Import from print store")
+class ProductCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    category: str = Field(default="apparel", max_length=80)
+    price_cents: int | None = Field(default=None, ge=50)
+    price: float | None = Field(default=None, gt=0)  # dollars, alternative to price_cents
+    compare_at_cents: int | None = None
+    description: str = Field(default="", max_length=5000)
+    sizes: list[str] = Field(default_factory=list, max_length=30)
+    no_size: bool = False
+    colors: list[dict] = Field(default_factory=list, max_length=20)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+    stock: int = Field(default=0, ge=0)
+    size_stock: dict[str, int] = Field(default_factory=dict)
+    status: str = "draft"
+    featured: bool = False
+    drop_label: str = Field(default="", max_length=60)
+    materials: str = Field(default="", max_length=500)
+    fit_notes: str = Field(default="", max_length=500)
+    custom_images: list[str] = Field(default_factory=list, max_length=20)
+    images: list[str] = Field(default_factory=list, max_length=20)
+
+
+@admin.post("/products", status_code=201)
+async def create_product(body: ProductCreate):
+    """Manual product (cups, blankets, anything printable) — no print store needed."""
+    if body.status not in ("draft", "active"):
+        raise HTTPException(400, "Status must be draft or active")
+    price_cents = body.price_cents if body.price_cents is not None else (
+        round(body.price * 100) if body.price is not None else None)
+    if not price_cents or price_cents < 50:
+        raise HTTPException(400, "A price of at least 0.50 is required")
+    sizes = [s.strip() for s in body.sizes if isinstance(s, str) and s.strip()]
+    product = Product(name=body.name.strip(), category=body.category.strip() or "apparel",
+                      price_cents=price_cents, compare_at_cents=body.compare_at_cents,
+                      description=body.description, sizes=sizes, no_size=body.no_size,
+                      colors=[c for c in body.colors if isinstance(c, dict) and c.get("name")],
+                      tags=body.tags, stock=body.stock, size_stock=body.size_stock,
+                      status=body.status, featured=body.featured, drop_label=body.drop_label,
+                      materials=body.materials, fit_notes=body.fit_notes,
+                      custom_images=clean_image_list(body.custom_images),
+                      images=clean_image_list(body.images), supplier="", created_by="admin")
+    doc = normalize_stock(product).to_mongo() | {"source": {"provider": "manual"}}
+    if body.status == "active":
+        errors = publish_errors(doc)
+        if errors:
+            raise HTTPException(400, "Cannot publish yet: " + "; ".join(errors))
+    await db.products.insert_one(doc)
+    return with_product_id(doc)
 
 
 @admin.put("/products/{pid}")
@@ -289,7 +377,7 @@ async def update_product(pid: str, p: Product):
     for k in ("id", "created_at", "created_by", "brand_check", "images", "supplier"):
         data.pop(k)
     data["updated_at"] = now_iso()
-    old = await db.products.find_one({"id": pid}, {"_id": 0})
+    old = await find_product(pid)
     if not old:
         raise HTTPException(404, "Product not found")
     if p.status == "active":
@@ -300,15 +388,15 @@ async def update_product(pid: str, p: Product):
         if p.price_cents == old["price_cents"] and p.status == "active":
             raise HTTPException(400, "The print store gave no price for this product — set your retail price before publishing")
         data["needs_price"] = p.price_cents == old["price_cents"]
-    res = await db.products.update_one({"id": pid}, {"$set": data})
+    res = await db.products.update_one(product_query(pid), {"$set": data})
     if not res.matched_count:
         raise HTTPException(404, "Product not found")
-    return await db.products.find_one({"id": pid}, {"_id": 0})
+    return await find_product(pid)
 
 
 @admin.delete("/products/{pid}")
 async def delete_product(pid: str):
-    await db.products.update_one({"id": pid}, {"$set": {"status": "archived", "updated_at": now_iso()}})
+    await db.products.update_one(product_query(pid), {"$set": {"status": "archived", "updated_at": now_iso()}})
     return {"ok": True}
 
 
@@ -324,7 +412,12 @@ def verify_image(data: bytes, ext: str) -> None:
 
 
 async def store_uploaded_image(file: UploadFile) -> str:
-    """Validate and store one product image; returns its storage path."""
+    """Validate and store one product image; returns its media path.
+
+    External object storage is used when configured; when it is missing
+    (no EMERGENT_STORAGE_KEY in production) or fails, the image is stored
+    in MongoDB and served from GET /api/media/{id}.<ext> instead of 502ing.
+    """
     ext = file.filename.rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
     if ext not in MIME_TYPES:
         raise HTTPException(400, "Only JPG, PNG, GIF or WEBP images")
@@ -332,16 +425,27 @@ async def store_uploaded_image(file: UploadFile) -> str:
     data = await file.read(limit + 1)
     if len(data) > limit:
         raise HTTPException(413, f"File is too large (max {limit // (1024 * 1024)} MB)")
+    if not data:
+        raise HTTPException(400, "Empty file")
     await run_in_threadpool(verify_image, data, ext)
-    path = f"{APP_NAME}/products/{uuid.uuid4()}.{ext}"
+    if os.getenv("EMERGENT_STORAGE_KEY"):
+        path = f"{APP_NAME}/products/{uuid.uuid4()}.{ext}"
+        try:
+            result = await run_in_threadpool(put_object, path, data, MIME_TYPES[ext])
+            await db.files.insert_one({"id": str(uuid.uuid4()), "storage_path": result["path"], "content_type": MIME_TYPES[ext],
+                                       "original_filename": (file.filename or "")[:255], "source": "upload", "is_deleted": False, "created_at": now_iso()})
+            return result["path"]
+        except Exception as exc:
+            logger.warning("External image storage failed (%s); falling back to MongoDB media", type(exc).__name__)
+    media_id = str(uuid.uuid4())
     try:
-        result = await run_in_threadpool(put_object, path, data, MIME_TYPES[ext])
+        await db.media.insert_one({"id": media_id, "content_type": MIME_TYPES[ext], "data": Binary(data),
+                                   "size": len(data), "original_filename": (file.filename or "")[:255],
+                                   "source": "upload", "created_at": now_iso()})
     except Exception as exc:
-        logger.warning("Product image upload failed (%s)", type(exc).__name__)
+        logger.warning("MongoDB media storage failed (%s)", type(exc).__name__)
         raise HTTPException(502, "Could not store the image") from None
-    await db.files.insert_one({"id": str(uuid.uuid4()), "storage_path": result["path"], "content_type": MIME_TYPES[ext],
-                               "original_filename": (file.filename or "")[:255], "source": "upload", "is_deleted": False, "created_at": now_iso()})
-    return result["path"]
+    return f"{media_id}.{ext}"
 
 
 @admin.post("/upload")
@@ -357,16 +461,16 @@ class CustomImagesUpdate(BaseModel):
 async def set_custom_images(pid: str, body: CustomImagesUpdate):
     """Reorder/remove custom images (full replacement list, order preserved)."""
     cleaned = clean_image_list(body.custom_images)
-    res = await db.products.update_one({"id": pid}, {"$set": {"custom_images": cleaned, "updated_at": now_iso()}})
+    res = await db.products.update_one(product_query(pid), {"$set": {"custom_images": cleaned, "updated_at": now_iso()}})
     if not res.matched_count:
         raise HTTPException(404, "Product not found")
-    return await db.products.find_one({"id": pid}, {"_id": 0})
+    return await find_product(pid)
 
 
 @admin.post("/products/{pid}/custom-images")
 async def upload_custom_image(pid: str, file: UploadFile = File(...)):
     """Upload one custom image and append it to the product's overrides."""
-    product = await db.products.find_one({"id": pid}, {"_id": 0, "custom_images": 1})
+    product = await find_product(pid)
     if not product:
         raise HTTPException(404, "Product not found")
     current = clean_image_list(product.get("custom_images"))
@@ -375,7 +479,7 @@ async def upload_custom_image(pid: str, file: UploadFile = File(...)):
     path = await store_uploaded_image(file)
     if path not in current:
         current.append(path)
-    await db.products.update_one({"id": pid}, {"$set": {"custom_images": current, "updated_at": now_iso()}})
+    await db.products.update_one(product_query(pid), {"$set": {"custom_images": current, "updated_at": now_iso()}})
     return {"path": path, "custom_images": current}
 
 
