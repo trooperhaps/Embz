@@ -5,12 +5,12 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from dotenv import load_dotenv
 from fastapi import Header, HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
@@ -102,16 +102,17 @@ class Product(BaseDocument):
     compare_at_cents: int | None = None
     images: list[str] = []
     sizes: list[str] = []
+    no_size: bool = False
     colors: list[Color] = []
     tags: list[str] = []
     category: str = "apparel"
-    stock: int = 0
+    stock: int = Field(default=0, ge=0)
     size_stock: dict[str, int] = {}
     supplier: str = ""
     variant_map: dict[str, str] = {}
     print_files: dict[str, str] = {}
     brand_check: dict = {}
-    status: str = "draft"
+    status: Literal["draft", "active", "archived"] = "draft"
     featured: bool = False
     drop_label: str = ""
     materials: str = ""
@@ -119,6 +120,12 @@ class Product(BaseDocument):
     created_by: str = "admin"
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)
+
+    @model_validator(mode="after")
+    def compare_at_not_below_price(self):
+        if self.compare_at_cents is not None and self.compare_at_cents < self.price_cents:
+            raise ValueError("Compare-at price must not be below the price")
+        return self
 
 
 def split_stock(total: int, sizes: list[str]) -> dict[str, int]:
@@ -147,6 +154,37 @@ def variant_key(size: str, color: str) -> str:
 
 def lookup_variant(m: dict, size: str, color: str) -> str:
     return str(m.get(variant_key(size, color)) or "")
+
+def publish_errors(p: dict) -> list[str]:
+    """Completeness gate for making a product live. Empty list = publishable."""
+    errors = []
+    if not str(p.get("name") or "").strip():
+        errors.append("name is required")
+    price = p.get("price_cents")
+    if not isinstance(price, int) or isinstance(price, bool) or price < 50:
+        errors.append("price must be at least 50 cents")
+    compare = p.get("compare_at_cents")
+    if compare is not None and (not isinstance(compare, int) or isinstance(compare, bool)
+                                 or (isinstance(price, int) and compare < price)):
+        errors.append("compare-at price must be blank or at least the price")
+    images = p.get("images") or []
+    if not isinstance(images, list) or not any(isinstance(x, str) and x.strip() for x in images):
+        errors.append("at least one image is required")
+    if not str(p.get("description") or "").strip():
+        errors.append("description is required")
+    sizes = [x for x in (p.get("sizes") or []) if isinstance(x, str) and x.strip()]
+    if not sizes and not p.get("no_size"):
+        errors.append("sizes are required (or mark the product as no-size)")
+    if p.get("supplier"):
+        colors = [c.get("name") if isinstance(c, dict) else getattr(c, "name", "") for c in (p.get("colors") or [])]
+        colors = [c for c in colors if c] or [""]
+        variant_map = p.get("variant_map") or {}
+        missing = [f"{size or 'no size'}/{color or 'no colour'}"
+                   for size in (sizes or [""]) for color in colors
+                   if not lookup_variant(variant_map, size, color)]
+        if missing:
+            errors.append("supplier variant mapping is incomplete: " + ", ".join(missing[:8]))
+    return errors
 
 
 class OrderItem(BaseModel):

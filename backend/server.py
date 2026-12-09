@@ -32,7 +32,7 @@ import payments
 import printful
 from ai_features import FEATURES
 from core import (SUPPLIERS, DatabaseNotConfigured, Product, admin_token_queries, check_code,
-                  create_admin_session, db, normalize_stock, now_iso, rate_limit, require_admin)
+                  create_admin_session, db, normalize_stock, now_iso, publish_errors, rate_limit, require_admin)
 from settings_store import admin_view, get_settings, public_view, save_settings
 from storage import APP_NAME, MIME_TYPES, get_object, put_object, upload_limit
 
@@ -285,8 +285,14 @@ async def update_product(pid: str, p: Product):
     for k in ("id", "created_at", "created_by", "brand_check", "images", "supplier"):
         data.pop(k)
     data["updated_at"] = now_iso()
-    old = await db.products.find_one({"id": pid}, {"_id": 0, "needs_price": 1, "price_cents": 1})
-    if old and old.get("needs_price"):
+    old = await db.products.find_one({"id": pid}, {"_id": 0})
+    if not old:
+        raise HTTPException(404, "Product not found")
+    if p.status == "active":
+        errors = publish_errors({**old, **data})
+        if errors:
+            raise HTTPException(400, "Cannot publish yet: " + "; ".join(errors))
+    if old.get("needs_price"):
         if p.price_cents == old["price_cents"] and p.status == "active":
             raise HTTPException(400, "The print store gave no price for this product — set your retail price before publishing")
         data["needs_price"] = p.price_cents == old["price_cents"]

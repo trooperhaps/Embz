@@ -115,3 +115,40 @@ async def send_order_email(order_id: str, kind: str) -> None:
     except (HTTPException, ValueError) as e:
         logger.warning("Order %s email for %s failed", kind, o["number"])
         await db.orders.update_one({"id": order_id}, {"$set": {f"email_{kind}_error": str(getattr(e, "detail", e))[:200]}})
+
+
+async def send_owner_order_alert(order_id: str) -> None:
+    """Email the store owner once per paid order, if configured.
+
+    No-ops when notifications.order_email is unset or email is not
+    configured. The claim flag is set atomically before sending; on
+    failure it is cleared (with the error recorded) so a later verified
+    webhook redelivery can retry.
+    """
+    import os as _os
+    if _os.environ.get("VERCEL_ENV") in {"preview", "development"} or not _os.environ.get("EMERGENT_EMAIL_KEY"):
+        return
+    s = await get_settings()
+    to = str((s.get("notifications") or {}).get("order_email") or "").strip()
+    if not to:
+        return
+    claim = await db.orders.update_one(
+        {"id": order_id, "email_owner_alert_sent": {"$ne": True}},
+        {"$set": {"email_owner_alert_sent": True, "email_owner_alert_sent_at": now_iso()}})
+    if not claim.modified_count:
+        return
+    o = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    if not o:
+        return
+    brand, accent = s["brand"]["name"], s["theme"]["accent"]
+    inner = (f'<p style="font-size:15px;color:#D4D4D8">New paid order <strong>{escape(o["number"])}</strong>'
+             f' from {escape(o.get("customer_email") or "a customer")}.</p>{_items_table(o)}')
+    try:
+        await send_email(to=[to], subject=f"New {brand} order {o['number']}", from_name=brand,
+                         html=_shell(brand, accent, "New order", inner),
+                         idempotency_key=f"order-owner-alert-{o['id']}")
+    except (HTTPException, ValueError) as e:
+        logger.warning("Owner order alert for %s failed", o["number"])
+        await db.orders.update_one({"id": order_id}, {"$set": {
+            "email_owner_alert_sent": False,
+            "email_owner_alert_error": str(getattr(e, "detail", e))[:200]}})

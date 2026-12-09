@@ -14,6 +14,11 @@ const PaymentCancel = lazy(() => import("@/pages/PaymentResult").then((m) => ({ 
 const AdminGate = lazy(() => import("@/pages/AdminGate"));
 const TrackOrder = lazy(() => import("@/pages/TrackOrder"));
 const LookbookPage = lazy(() => import("@/pages/LookbookPage"));
+const ShippingPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.ShippingPage })));
+const ReturnsPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.ReturnsPage })));
+const PrivacyPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.PrivacyPage })));
+const TermsPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.TermsPage })));
+const ContactPage = lazy(() => import("@/pages/TrustPages").then((m) => ({ default: m.ContactPage })));
 const Drops = lazy(() => import("@/pages/admin/Drops"));
 const Fulfilment = lazy(() => import("@/pages/admin/Fulfilment"));
 const AdminLayout = lazy(() => import("@/pages/admin/AdminLayout"));
@@ -75,6 +80,11 @@ function Shell() {
             <Route path="/payment/cancel" element={<PaymentCancel />} />
             <Route path="/track/:token" element={<TrackOrder />} />
             <Route path="/lookbook/:id" element={<LookbookPage />} />
+            <Route path="/shipping" element={<ShippingPage />} />
+            <Route path="/returns" element={<ReturnsPage />} />
+            <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/contact" element={<ContactPage />} />
             <Route path="/admin/gate" element={<AdminGate />} />
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<Overview />} />

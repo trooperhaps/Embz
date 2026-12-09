@@ -36,7 +36,7 @@ export function StoreProvider({ children }) {
     const key = `${product.id}|${size}|${color}`;
     setCart((c) => {
       const found = c.find((i) => i.key === key);
-      if (found) return c.map((i) => (i.key === key ? { ...i, quantity: i.quantity + quantity } : i));
+      if (found) return c.map((i) => (i.key === key ? { ...i, quantity: Math.min(i.quantity + quantity, settings?.commerce?.max_qty_per_item || 10) } : i));
       return [...c, { key, product_id: product.id, name: product.name, price_cents: product.price_cents,
         image: product.images?.[0] || "", size, color, quantity }];
     });
@@ -44,9 +44,11 @@ export function StoreProvider({ children }) {
     awardXP(null, 500);
     awardXP("first_cop", 1500, "Achievement: First piece secured");
     setCartOpen(true);
-  }, []);
+  }, [settings]);
 
-  const updateQty = (key, q) => setCart((c) => (q <= 0 ? c.filter((i) => i.key !== key) : c.map((i) => (i.key === key ? { ...i, quantity: q } : i))));
+  const maxQty = settings?.commerce?.max_qty_per_item || 10;
+  const updateQty = (key, q) => setCart((c) => (q <= 0 ? c.filter((i) => i.key !== key)
+    : c.map((i) => (i.key === key ? { ...i, quantity: Math.min(q, maxQty) } : i))));
   const clearCart = useCallback(() => setCart([]), []);
   const count = cart.reduce((a, i) => a + i.quantity, 0);
   const subtotal = cart.reduce((a, i) => a + i.quantity * i.price_cents, 0);

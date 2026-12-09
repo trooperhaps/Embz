@@ -383,6 +383,7 @@ async def mark_paid(sess: dict) -> None:
         await rewards.issue_cashback(order)
         await pod_import.fulfill_all(order)
         await emailer.send_order_email(order["id"], "confirmation")
+        await emailer.send_owner_order_alert(order["id"])
     await db.orders.update_one({"id": order["id"]}, {"$set": {"payment_effects_complete": True}})
 
 
