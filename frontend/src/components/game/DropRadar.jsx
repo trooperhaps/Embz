@@ -57,7 +57,7 @@ export function DropRadar() {
               ))}
             </div>
           )}
-          {live && <a href="#shop" className="hdr-box mt-10 inline-block bg-[var(--volt)] px-8 py-4 font-heading text-sm font-black uppercase tracking-widest text-[#08080A]" data-testid="drop-radar-shop-link">Shop the drop</a>}
+          {live && <a href="/shop" className="hdr-box mt-10 inline-block bg-[var(--volt)] px-8 py-4 font-heading text-sm font-black uppercase tracking-widest text-[#08080A]" data-testid="drop-radar-shop-link">Shop the drop</a>}
           {drop?.teaser_images?.length > 0 && (
             <div className="mt-8 flex gap-2">
               {drop.teaser_images.map((p) => <img key={p} src={mediaUrl(p)} alt="" className={`h-20 w-16 border border-[var(--line)] object-cover ${live ? "" : "blur-md grayscale"}`} />)}

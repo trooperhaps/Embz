@@ -83,7 +83,7 @@ export default function ProductPage() {
         <nav aria-label="Breadcrumb" className="mb-8 font-mono text-[11px] uppercase tracking-widest text-[var(--muted-ink)]" data-testid="product-breadcrumbs">
           <ol className="flex flex-wrap items-center gap-2">
             <li><Link to="/" className="inline-flex items-center gap-1 hover:text-white" data-testid="product-back-link"><ArrowLeft size={12} /> Home</Link></li>
-            <li aria-hidden="true">/</li><li><Link to="/#shop" className="hover:text-white">Shop</Link></li>
+            <li aria-hidden="true">/</li><li><Link to="/shop" className="hover:text-white">Shop</Link></li>
             {p?.category && <><li aria-hidden="true">/</li><li>{p.category}</li></>}
             {p && <><li aria-hidden="true">/</li><li aria-current="page" className="text-white">{p.name}</li></>}
           </ol>

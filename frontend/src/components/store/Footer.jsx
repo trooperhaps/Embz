@@ -23,7 +23,7 @@ export function Footer() {
         <div className="space-y-3 font-mono text-xs uppercase tracking-widest lg:col-span-3">
           <p className="text-accent">Info</p>
           {settings.brand.support_email && <a href={`mailto:${settings.brand.support_email}`} className="block text-[var(--ink2)] hover:text-white" data-testid="footer-support-email">{settings.brand.support_email}</a>}
-          <a href="/#shop" className="block text-[var(--ink2)] hover:text-white">Shop</a>
+          <Link to="/shop" className="block font-bold text-white hover:text-accent" data-testid="footer-shop-link">Shop all products</Link>
           {[["Shipping", "/shipping"], ["Returns", "/returns"], ["Privacy", "/privacy"], ["Terms", "/terms"], ["Contact", "/contact"]].map(([label, to]) => (
             <Link key={to} to={to} className="block text-[var(--ink2)] hover:text-white" data-testid={`footer-link-${label.toLowerCase()}`}>{label}</Link>
           ))}

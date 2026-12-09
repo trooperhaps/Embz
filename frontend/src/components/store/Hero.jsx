@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, useMotionValue, useScroll, useSpring, useTransform } from "framer-motion";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useStore } from "@/context/StoreContext";
 import { Marquee } from "@/components/store/Marquee";
+
+const MotionLink = motion.create ? motion.create(Link) : motion(Link);
 
 function Countdown({ to }) {
   const [now, setNow] = useState(Date.now());
@@ -88,11 +91,11 @@ export function Hero() {
             <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.8 }} className="max-w-md font-mono text-sm leading-relaxed text-[var(--ink2)]">{h.tagline}</motion.p>
             <div className="flex flex-col items-start gap-4">
               {h.show_countdown && <Countdown to={h.countdown_to} />}
-              <motion.a href="#shop" whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.95 }} data-cursor="go"
+              <MotionLink to="/shop" whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.95 }} data-cursor="go"
                 className="group inline-flex items-center gap-4 bg-white px-7 py-4 font-heading text-sm font-black uppercase tracking-widest text-[#08080A] transition-colors hover:bg-accent"
                 data-testid="hero-cta-button">
-                {h.cta_label} <ArrowDownRight className="transition-transform group-hover:rotate-[-45deg]" size={18} />
-              </motion.a>
+                Shop now <ArrowDownRight className="transition-transform group-hover:rotate-[-45deg]" size={18} />
+              </MotionLink>
             </div>
           </div>
         </div>

@@ -5,9 +5,11 @@ import { Toaster } from "@/components/ui/sonner";
 import { StoreProvider, useStore } from "@/context/StoreContext";
 import { GameProvider } from "@/context/GameContext";
 import { KineticCursor } from "@/components/store/KineticCursor";
+import { FloatingShopButton } from "@/components/store/FloatingShopButton";
 import { track } from "@/lib/api";
 import Storefront from "@/pages/Storefront";
 
+const ShopPage = lazy(() => import("@/pages/ShopPage"));
 const ProductPage = lazy(() => import("@/pages/ProductPage"));
 const PaymentSuccess = lazy(() => import("@/pages/PaymentResult").then((m) => ({ default: m.PaymentSuccess })));
 const PaymentCancel = lazy(() => import("@/pages/PaymentResult").then((m) => ({ default: m.PaymentCancel })));
@@ -75,6 +77,7 @@ function Shell() {
         <Suspense fallback={<p role="status" className="p-6 text-center font-mono">Loading EMBZ…</p>}>
           <Routes>
             <Route path="/" element={<Storefront />} />
+            <Route path="/shop" element={<ShopPage />} />
             <Route path="/product/:id" element={<ProductPage />} />
             <Route path="/payment/success" element={<PaymentSuccess />} />
             <Route path="/payment/cancel" element={<PaymentCancel />} />
@@ -101,6 +104,7 @@ function Shell() {
           </Routes>
         </Suspense>
       </RouteErrorBoundary>
+      <FloatingShopButton />
       <Toaster theme="dark" position="bottom-left" toastOptions={{ style: { borderRadius: 0, fontFamily: "JetBrains Mono" } }} />
     </div>
   );
