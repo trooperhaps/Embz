@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [recovery/production-readiness-audit]
+    branches: [recovery/production-readiness-audit, stripe/checkout-sandbox]
 permissions:
   contents: read
 jobs:
