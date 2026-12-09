@@ -11,7 +11,7 @@ from pydantic import BaseModel, field_validator
 
 from ai_tools import ask_json, product_copy
 from chat_files import brand_context
-from core import db, now_iso, publish_errors, require_admin
+from core import db, effective_images, now_iso, publish_errors, require_admin
 from mailchimp import make_campaign, send_campaign
 from settings_store import get_settings
 
@@ -218,9 +218,9 @@ async def next_drop():
         d = await db.drops.find_one({"status": "live", "launched_at": {"$gte": since}}, {"_id": 0}, sort=[("launched_at", -1)])
     if not d:
         return {"drop": None}
-    prods = await db.products.find({"id": {"$in": d["product_ids"]}, "status": {"$ne": "archived"}}, {"_id": 0, "images": 1}).to_list(50)
+    prods = await db.products.find({"id": {"$in": d["product_ids"]}, "status": {"$ne": "archived"}}, {"_id": 0, "images": 1, "custom_images": 1}).to_list(50)
     return {"drop": {"id": d["id"], "name": d["name"], "launch_at": d["launch_at"], "status": "live" if d["status"] == "live" or (d.get("steps") or {}).get("products") else "scheduled",
-                     "product_count": len(prods), "teaser_images": [p["images"][0] for p in prods if p.get("images")][:4]}}
+                     "product_count": len(prods), "teaser_images": [effective_images(p)[0] for p in prods if effective_images(p)][:4]}}
 
 
 @public.get("/cron/drops")

@@ -210,7 +210,7 @@ async def import_one(prov: str, ext: str, markup: float) -> str:
     if existing:
         # Resync refreshes supplier shape (images/variants/sizes/colours/stock
         # shape) but never overwrites operator price, description, category,
-        # tags or status.
+        # tags, status or custom_images (operator image overrides).
         old_stock = existing.get("size_stock") or {}
         size_stock = {z: int(old_stock.get(z, 999)) for z in s["sizes"]}
         stock = sum(size_stock.values()) if size_stock else int(existing.get("stock") or 999)

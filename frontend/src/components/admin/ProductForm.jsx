@@ -1,6 +1,6 @@
 import { ArtworkPreview } from "@/components/admin/ArtworkPreview";
 import { useEffect, useState } from "react";
-import { Loader2, RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Loader2, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
@@ -10,10 +10,10 @@ import { PodVariantMap, comboKeys } from "@/components/admin/PrintfulLink";
 import { productCopy, useBrandCheck } from "@/components/admin/BrandCheck";
 
 const blank = (sizes) => ({ name: "", description: "", price: "", compare: "", stock: 0, category: "apparel", sizes: sizes || [],
-  colors: [], tags: "", materials: "", fit_notes: "", drop_label: "", status: "draft", featured: false, images: [], size_stock: {}, supplier: "", variant_map: {}, print_files: {} });
+  colors: [], tags: "", materials: "", fit_notes: "", drop_label: "", status: "draft", featured: false, images: [], custom_images: [], size_stock: {}, supplier: "", variant_map: {}, print_files: {} });
 
 const splitStock = (total, sizes) => Object.fromEntries(sizes.map((s, i) => [s, Math.floor(total / sizes.length) + (i < total % sizes.length ? 1 : 0)]));
-export const toForm = (p) => ({ supplier: "", variant_map: {}, print_files: {}, ...p,
+export const toForm = (p) => ({ supplier: "", variant_map: {}, print_files: {}, custom_images: [], ...p,
   size_stock: p.size_stock && Object.keys(p.size_stock).length ? p.size_stock : p.sizes?.length ? splitStock(p.stock || 0, p.sizes) : {}, price: (p.price_cents / 100).toString(), compare: p.compare_at_cents ? (p.compare_at_cents / 100).toString() : "", tags: (p.tags || []).join(", ") });
 
 export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
@@ -26,6 +26,7 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
   const [brief, setBrief] = useState("");
   const [suggestion, setSuggestion] = useState(null);
   const [drafting, setDrafting] = useState(false);
+  const [uploading, setUploading] = useState(false);
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -62,6 +63,29 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
     try { const { data } = await adminApi.post(`/pod/resync/${initial.id}`); setF((p) => ({ ...p, images: data.images, pod_variants: data.pod_variants, variant_map: data.variant_map })); toast.success("Images and variants refreshed from the print store"); }
     catch (e) { toast.error(errMsg(e)); }
     setSyncing(false);
+  };
+  const uploadCustom = async (files) => {
+    const list = [...(files || [])];
+    if (!list.length || !initial?.id) return;
+    setUploading(true);
+    try {
+      let custom = f.custom_images || [];
+      for (const file of list) {
+        const fd = new FormData(); fd.append("file", file);
+        const { data } = await adminApi.post(`/products/${initial.id}/custom-images`, fd);
+        custom = data.custom_images || custom;
+      }
+      up("custom_images", custom);
+      toast.success("Custom image uploaded — it now shows first in the shop");
+    } catch (e) { toast.error(errMsg(e)); }
+    setUploading(false);
+  };
+  const moveCustom = (i, dir) => {
+    const next = [...(f.custom_images || [])];
+    const j = i + dir;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    up("custom_images", next);
   };
   const save = async () => {
     const price_cents = Math.round(parseFloat(f.price) * 100);
@@ -160,10 +184,33 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
             </Field>
           </div>
           <div className="sm:col-span-2">
-            <Field label="Images (from the print store)">
+            <Field label="Custom images (shown first in the shop)" hint="Upload your own mockups/designs. They override the order — supplier images follow. Re-sync never removes these.">
+              <div className="flex flex-wrap gap-3" data-testid="product-form-custom-images">
+                {(f.custom_images || []).map((im, i) => (
+                  <figure key={im} className="relative">
+                    <img src={mediaUrl(im)} alt="" className="h-28 w-24 border border-[var(--volt)] object-cover" />
+                    {i === 0 && <figcaption className="absolute left-0 top-0 bg-accent px-1 font-mono text-[9px] font-bold uppercase text-[#08080A]">Main</figcaption>}
+                    <div className="mt-1 flex justify-between">
+                      <button type="button" aria-label="Move image earlier" disabled={i === 0} onClick={() => moveCustom(i, -1)} className="border border-[var(--line)] px-1 py-0.5 disabled:opacity-30" data-testid={`custom-image-left-${i}`}><ArrowLeft size={11} /></button>
+                      <button type="button" aria-label="Remove custom image" onClick={() => up("custom_images", f.custom_images.filter((x) => x !== im))} className="border border-[var(--line)] px-1 py-0.5 hover:border-[var(--accent)]" data-testid={`custom-image-remove-${i}`}><Trash2 size={11} /></button>
+                      <button type="button" aria-label="Move image later" disabled={i === f.custom_images.length - 1} onClick={() => moveCustom(i, 1)} className="border border-[var(--line)] px-1 py-0.5 disabled:opacity-30" data-testid={`custom-image-right-${i}`}><ArrowRight size={11} /></button>
+                    </div>
+                  </figure>
+                ))}
+                <label className="flex h-28 w-24 cursor-pointer flex-col items-center justify-center gap-2 border border-dashed border-[var(--line)] font-mono text-[10px] uppercase hover:border-[var(--volt)]" data-testid="custom-image-upload-label">
+                  {uploading ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />} Upload
+                  <input type="file" multiple hidden accept=".jpg,.jpeg,.png,.gif,.webp" disabled={uploading || !initial?.id}
+                    onChange={(e) => { uploadCustom(e.target.files); e.target.value = ""; }} data-testid="custom-image-upload-input" />
+                </label>
+              </div>
+              <p className="mt-2 font-mono text-[11px] text-[var(--muted-ink)]">Reorder/remove takes effect when you save the product. Uploads apply immediately.</p>
+            </Field>
+          </div>
+          <div className="sm:col-span-2">
+            <Field label="Supplier images (from the print store)">
               <div className="flex flex-wrap gap-3" data-testid="product-form-images">
                 {f.images.map((im) => <img key={im} src={mediaUrl(im)} alt="" className="h-28 w-24 border border-[var(--line)] object-cover" />)}
-                {!f.images.length && <p className="font-mono text-[11px] text-[var(--muted-ink)]">No images yet — add mockups in your print store and re-sync.</p>}
+                {!f.images.length && <p className="font-mono text-[11px] text-[var(--muted-ink)]">No supplier images yet — add mockups in your print store and re-sync.</p>}
               </div>
             </Field>
           </div>

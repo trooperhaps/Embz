@@ -33,7 +33,8 @@ import payments
 import printful
 from ai_features import FEATURES
 from core import (SUPPLIERS, DatabaseNotConfigured, Product, admin_token_queries, check_code,
-                  create_admin_session, db, normalize_stock, now_iso, publish_errors, rate_limit, require_admin)
+                  clean_image_list, create_admin_session, db, effective_images, normalize_stock, now_iso, publish_errors,
+                  rate_limit, require_admin)
 from settings_store import admin_view, get_settings, public_view, save_settings
 from storage import APP_NAME, MIME_TYPES, get_object, put_object, upload_limit
 
@@ -164,12 +165,20 @@ async def readiness():
 # ---------- public ----------
 PUBLIC_PRODUCT_FIELDS = {
     "_id": 0, "id": 1, "name": 1, "description": 1, "price_cents": 1, "compare_at_cents": 1,
-    "images": 1, "sizes": 1, "colors": 1, "tags": 1, "category": 1, "stock": 1, "size_stock": 1,
+    "images": 1, "custom_images": 1, "sizes": 1, "colors": 1, "tags": 1, "category": 1, "stock": 1, "size_stock": 1,
     "status": 1, "featured": 1, "drop_label": 1, "materials": 1, "fit_notes": 1, "created_at": 1, "updated_at": 1,
 }
 @api.get("/settings/public")
 async def settings_public():
     return public_view(await get_settings())
+
+
+def public_product(p: dict) -> dict:
+    """Public view: custom operator images first, then supplier images."""
+    out = dict(p)
+    out["custom_images"] = clean_image_list(p.get("custom_images"))
+    out["images"] = effective_images(p)
+    return out
 
 
 @api.get("/products")
@@ -179,7 +188,8 @@ async def list_products(category: str | None = Query(None, max_length=80), q: st
         f["category"] = category
     if q:
         f["name"] = {"$regex": re.escape(q), "$options": "i"}
-    return await db.products.find(f, PUBLIC_PRODUCT_FIELDS).sort([("featured", -1), ("created_at", -1)]).to_list(500)
+    rows = await db.products.find(f, PUBLIC_PRODUCT_FIELDS).sort([("featured", -1), ("created_at", -1)]).to_list(500)
+    return [public_product(r) for r in rows]
 
 
 @api.get("/products/{pid}")
@@ -187,7 +197,7 @@ async def get_product(pid: str):
     p = await db.products.find_one({"id": pid, "status": "active"}, PUBLIC_PRODUCT_FIELDS)
     if not p:
         raise HTTPException(404, "Product not found")
-    return p
+    return public_product(p)
 
 
 @api.get("/media/{path:path}")
@@ -313,8 +323,8 @@ def verify_image(data: bytes, ext: str) -> None:
         raise HTTPException(400, "Invalid image data or dimensions") from None
 
 
-@admin.post("/upload")
-async def upload(file: UploadFile = File(...)):
+async def store_uploaded_image(file: UploadFile) -> str:
+    """Validate and store one product image; returns its storage path."""
     ext = file.filename.rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
     if ext not in MIME_TYPES:
         raise HTTPException(400, "Only JPG, PNG, GIF or WEBP images")
@@ -331,7 +341,42 @@ async def upload(file: UploadFile = File(...)):
         raise HTTPException(502, "Could not store the image") from None
     await db.files.insert_one({"id": str(uuid.uuid4()), "storage_path": result["path"], "content_type": MIME_TYPES[ext],
                                "original_filename": (file.filename or "")[:255], "source": "upload", "is_deleted": False, "created_at": now_iso()})
-    return {"path": result["path"]}
+    return result["path"]
+
+
+@admin.post("/upload")
+async def upload(file: UploadFile = File(...)):
+    return {"path": await store_uploaded_image(file)}
+
+
+class CustomImagesUpdate(BaseModel):
+    custom_images: list[str] = Field(default_factory=list, max_length=20)
+
+
+@admin.put("/products/{pid}/custom-images")
+async def set_custom_images(pid: str, body: CustomImagesUpdate):
+    """Reorder/remove custom images (full replacement list, order preserved)."""
+    cleaned = clean_image_list(body.custom_images)
+    res = await db.products.update_one({"id": pid}, {"$set": {"custom_images": cleaned, "updated_at": now_iso()}})
+    if not res.matched_count:
+        raise HTTPException(404, "Product not found")
+    return await db.products.find_one({"id": pid}, {"_id": 0})
+
+
+@admin.post("/products/{pid}/custom-images")
+async def upload_custom_image(pid: str, file: UploadFile = File(...)):
+    """Upload one custom image and append it to the product's overrides."""
+    product = await db.products.find_one({"id": pid}, {"_id": 0, "custom_images": 1})
+    if not product:
+        raise HTTPException(404, "Product not found")
+    current = clean_image_list(product.get("custom_images"))
+    if len(current) >= 20:
+        raise HTTPException(400, "Custom image limit reached (20)")
+    path = await store_uploaded_image(file)
+    if path not in current:
+        current.append(path)
+    await db.products.update_one({"id": pid}, {"$set": {"custom_images": current, "updated_at": now_iso()}})
+    return {"path": path, "custom_images": current}
 
 
 @admin.get("/orders")

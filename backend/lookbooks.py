@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from ai_agent import ImageRequest, generate_image
 from ai_tools import ask_json
 from chat_files import brand_context
-from core import db, now_iso, require_admin
+from core import db, effective_images, now_iso, require_admin
 from jobs import progress, start_job
 from settings_store import get_settings
 
@@ -25,7 +25,7 @@ class LookbookReq(BaseModel):
 async def shoot(sem, job, done, total, look: dict, p: dict, title: str, brand: str) -> dict | None:
     async with sem:
         colours = ", ".join(c["name"] for c in p.get("colors") or [])
-        ref = (p.get("images") or [None])[0]
+        ref = (effective_images(p) or [None])[0]
         prompt = (f"Editorial lookbook photograph for the {brand} drop '{title}'. Garment: {p['name']} — {p.get('materials') or ''}; "
                   f"colours: {colours or 'as designed'}. {str(look.get('scene') or '')[:1500]} "
                   + ("Show the garment exactly as in the first reference image (same cut, colour and graphics). " if ref else "")
