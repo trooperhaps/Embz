@@ -30,6 +30,7 @@ export default function ProductsAdmin() {
   return (
     <div data-testid="admin-products-page">
       <PageTitle eyebrow="// Catalog" title="Products">
+        <button onClick={() => { setEdit(null); setOpen(true); }} className="border border-[var(--accent)] px-3 py-1.5 font-mono text-[11px] font-bold uppercase hover:bg-[var(--accent)] hover:text-[#08080A]" data-testid="admin-product-new-button">+ New product</button>
         <BrandFixButton count={(items || []).filter((p) => p.brand_check?.score < 60).length} onDone={load} />
         <PodImportButton onDone={load} />
       </PageTitle>
@@ -39,7 +40,7 @@ export default function ProductsAdmin() {
           Only show listings needing brand attention ({items.filter(brandNeedsAttention).length})
         </label>
       )}
-      {items?.length === 0 && <p className="border border-dashed border-[var(--line)] p-10 text-center font-mono text-sm text-[var(--muted-ink)]" data-testid="products-empty">No products yet. Design them in your print-on-demand store, then use Import from print store.</p>}
+      {items?.length === 0 && <p className="border border-dashed border-[var(--line)] p-10 text-center font-mono text-sm text-[var(--muted-ink)]" data-testid="products-empty">No products yet. Create one manually with + New product, or import from your print store.</p>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {items?.filter((p) => !attention || brandNeedsAttention(p)).map((p, i) => (
           <motion.div key={p.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
@@ -66,7 +67,7 @@ export default function ProductsAdmin() {
         ))}
       </div>
       {brandDialog}
-      {edit && open && <ProductForm key={edit.id} open={open} onClose={() => setOpen(false)} initial={edit} onSaved={load} defaultSizes={settings?.commerce?.default_sizes} />}
+      {open && <ProductForm key={edit?.id || "new"} open={open} onClose={() => setOpen(false)} initial={edit} onSaved={load} defaultSizes={settings?.commerce?.default_sizes} />}
     </div>
   );
 }

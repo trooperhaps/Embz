@@ -10,7 +10,7 @@ import { PodVariantMap, comboKeys } from "@/components/admin/PrintfulLink";
 import { productCopy, useBrandCheck } from "@/components/admin/BrandCheck";
 
 const blank = (sizes) => ({ name: "", description: "", price: "", compare: "", stock: 0, category: "apparel", sizes: sizes || [],
-  colors: [], tags: "", materials: "", fit_notes: "", drop_label: "", status: "draft", featured: false, images: [], custom_images: [], size_stock: {}, supplier: "", variant_map: {}, print_files: {} });
+  colors: [], tags: "", materials: "", fit_notes: "", drop_label: "", status: "draft", featured: false, images: [], custom_images: [], size_stock: {}, supplier: "", variant_map: {}, print_files: {}, no_size: false });
 
 const splitStock = (total, sizes) => Object.fromEntries(sizes.map((s, i) => [s, Math.floor(total / sizes.length) + (i < total % sizes.length ? 1 : 0)]));
 export const toForm = (p) => ({ supplier: "", variant_map: {}, print_files: {}, custom_images: [], ...p,
@@ -27,6 +27,8 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
   const [suggestion, setSuggestion] = useState(null);
   const [drafting, setDrafting] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [created, setCreated] = useState(null);
+  const effective = created || initial;
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -40,7 +42,7 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
   }, [open, initial?.id]);
 
   const [brandCheck, brandDialog, lastCheck] = useBrandCheck();
-  useEffect(() => { if (open) setF(initial ? toForm(initial) : blank(defaultSizes)); }, [open, initial, defaultSizes]);
+  useEffect(() => { if (open) { setCreated(null); setF(initial ? toForm(initial) : blank(defaultSizes)); } }, [open, initial, defaultSizes]);
   const up = (k, v) => setF((p) => ({ ...p, [k]: v }));
 
   const requestListingDraft = async () => {
@@ -60,19 +62,19 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
 
   const resync = async () => {
     setSyncing(true);
-    try { const { data } = await adminApi.post(`/pod/resync/${initial.id}`); setF((p) => ({ ...p, images: data.images, pod_variants: data.pod_variants, variant_map: data.variant_map })); toast.success("Images and variants refreshed from the print store"); }
+    try { const { data } = await adminApi.post(`/pod/resync/${effective.id}`); setF((p) => ({ ...p, images: data.images, pod_variants: data.pod_variants, variant_map: data.variant_map })); toast.success("Images and variants refreshed from the print store"); }
     catch (e) { toast.error(errMsg(e)); }
     setSyncing(false);
   };
   const uploadCustom = async (files) => {
     const list = [...(files || [])];
-    if (!list.length || !initial?.id) return;
+    if (!list.length || !effective?.id) return;
     setUploading(true);
     try {
       let custom = f.custom_images || [];
       for (const file of list) {
         const fd = new FormData(); fd.append("file", file);
-        const { data } = await adminApi.post(`/products/${initial.id}/custom-images`, fd);
+        const { data } = await adminApi.post(`/products/${effective.id}/custom-images`, fd);
         custom = data.custom_images || custom;
       }
       up("custom_images", custom);
@@ -96,13 +98,19 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
     const body = { ...f, size_stock, variant_map, price_cents, compare_at_cents: f.compare ? Math.round(parseFloat(f.compare) * 100) : null, stock: parseInt(f.stock) || 0,
       tags: f.tags.split(",").map((t) => t.trim()).filter(Boolean) };
     setBusy(true);
-    const goingLive = body.status === "active" && (!initial?.id || initial.status !== "active");
-    const liveEdit = body.status === "active" && initial?.id && productCopy(body) !== productCopy({ ...initial, tags: initial.tags || [] });
-    if ((goingLive || liveEdit) && !(await brandCheck("product", body.name, productCopy(body), initial?.id))) { setBusy(false); return; }
-    if (!initial?.id && lastCheck.current) body.brand_check = lastCheck.current;
+    const goingLive = body.status === "active" && (!effective?.id || effective.status !== "active");
+    const liveEdit = body.status === "active" && effective?.id && productCopy(body) !== productCopy({ ...effective, tags: effective.tags || [] });
+    if ((goingLive || liveEdit) && !(await brandCheck("product", body.name, productCopy(body), effective?.id))) { setBusy(false); return; }
+    if (!effective?.id && lastCheck.current) body.brand_check = lastCheck.current;
     try {
-      await adminApi.put(`/products/${initial.id}`, body);
-      toast.success("Product saved"); onSaved(); onClose();
+      if (!effective?.id) {
+        const { data } = await adminApi.post("/products", body);
+        setCreated(data); setF(toForm(data)); onSaved();
+        toast.success("Product created — now upload custom images below, then save");
+      } else {
+        await adminApi.put(`/products/${effective.id}`, body);
+        toast.success("Product saved"); onSaved(); onClose();
+      }
     } catch (e) { toast.error(errMsg(e)); }
     setBusy(false);
   };
@@ -110,11 +118,11 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto border-[var(--line)] bg-[#0B0B0E]" data-testid="product-form-dialog">
-        <DialogHeader><DialogTitle className="font-heading text-2xl font-black uppercase">Edit product</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle className="font-heading text-2xl font-black uppercase">{effective?.id ? "Edit product" : "New product"}</DialogTitle></DialogHeader>
         {brandDialog}
         <ArtworkPreview />
         <div className="flex flex-wrap items-center justify-between gap-2 border border-[var(--volt)]/40 bg-[var(--volt)]/5 p-3 font-mono text-[11px] text-[var(--ink2)]" data-testid="product-form-source">
-          <span>{f.source?.provider ? <>Designed in <b className="uppercase text-volt">{f.source.provider}</b> · images and variants come from there</> : "Not linked to a print store — import it from your print store to sell it"}</span>
+          <span>{f.source?.provider && f.source.provider !== "manual" ? <>Designed in <b className="uppercase text-volt">{f.source.provider}</b> · images and variants come from there</> : effective?.id ? "Manual product — your custom images are the shop images" : "Manual product — fill in the details, create it, then upload custom images"}</span>
           {f.source?.provider && f.source.provider !== "printdoors" && <Btn variant="ghost" onClick={resync} disabled={syncing} data-testid="product-form-resync">{syncing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Re-sync</Btn>}
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -173,6 +181,7 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
               </div>
             )}
           </div>
+          <label className="flex items-center gap-3 font-mono text-xs uppercase sm:col-span-2"><Switch checked={!!f.no_size} onCheckedChange={(v) => up("no_size", v)} data-testid="product-form-no-size-switch" /> No size (cup, blanket, bag…)</label>
           <div className="sm:col-span-2">
             <Field label="Colours">
               <div className="flex flex-wrap items-center gap-2">
@@ -199,11 +208,11 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
                 ))}
                 <label className="flex h-28 w-24 cursor-pointer flex-col items-center justify-center gap-2 border border-dashed border-[var(--line)] font-mono text-[10px] uppercase hover:border-[var(--volt)]" data-testid="custom-image-upload-label">
                   {uploading ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />} Upload
-                  <input type="file" multiple hidden accept=".jpg,.jpeg,.png,.gif,.webp" disabled={uploading || !initial?.id}
+                  <input type="file" multiple hidden accept=".jpg,.jpeg,.png,.gif,.webp" disabled={uploading || !effective?.id}
                     onChange={(e) => { uploadCustom(e.target.files); e.target.value = ""; }} data-testid="custom-image-upload-input" />
                 </label>
               </div>
-              <p className="mt-2 font-mono text-[11px] text-[var(--muted-ink)]">Reorder/remove takes effect when you save the product. Uploads apply immediately.</p>
+              <p className="mt-2 font-mono text-[11px] text-[var(--muted-ink)]">{effective?.id ? "Reorder/remove takes effect when you save the product. Uploads apply immediately." : "Create the product first (Save below), then upload images here."}</p>
             </Field>
           </div>
           <div className="sm:col-span-2">
@@ -234,7 +243,7 @@ export function ProductForm({ open, onClose, initial, onSaved, defaultSizes }) {
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <Btn variant="ghost" onClick={onClose} data-testid="product-form-cancel-button">Cancel</Btn>
-          <Btn onClick={save} disabled={busy} data-testid="product-form-save-button">{busy ? <Loader2 size={14} className="animate-spin" /> : null} Save product</Btn>
+          <Btn onClick={save} disabled={busy} data-testid="product-form-save-button">{busy ? <Loader2 size={14} className="animate-spin" /> : null} {effective?.id ? "Save product" : "Create product"}</Btn>
         </div>
       </DialogContent>
     </Dialog>
