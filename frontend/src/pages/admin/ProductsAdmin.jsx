@@ -45,7 +45,7 @@ export default function ProductsAdmin() {
           <motion.div key={p.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
             className="group border border-[var(--line)] bg-[#0F0F13] transition-colors hover:border-[var(--accent)]" data-testid={`admin-product-${p.id}`}>
             <div className="relative aspect-[4/3] overflow-hidden bg-[var(--card)]">
-              {p.images?.[0] ? <img src={mediaUrl(p.images[0])} alt={p.name} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" /> : <div className="grid-lines h-full" />}
+              {(p.custom_images?.[0] || p.images?.[0]) ? <img src={mediaUrl(p.custom_images?.[0] || p.images[0])} alt={p.name} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" /> : <div className="grid-lines h-full" />}
               <span className={`absolute left-2 top-2 px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${p.status === "active" ? "bg-[var(--acid)] text-[#08080A]" : "bg-[var(--line)]"}`}>{p.status === "active" ? "Live" : "Draft"}</span>
               {p.needs_price && <span className="absolute bottom-2 left-2 bg-[var(--gold)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#08080A]" data-testid={`admin-product-needs-price-${p.id}`}>Price review needed</span>}
               {p.source?.provider && <span className="absolute right-2 top-2 bg-[var(--volt)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#08080A]" data-testid={`admin-product-source-${p.id}`}>{p.source.provider}</span>}

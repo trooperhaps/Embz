@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from starlette.concurrency import run_in_threadpool
 
-from core import Order, OrderItem, db, lookup_variant, now_iso, rate_limit
+from core import Order, OrderItem, db, effective_images, lookup_variant, now_iso, rate_limit
 import emailer
 import pod_import
 import rewards
@@ -215,7 +215,7 @@ async def checkout(req: CheckoutRequest, request: Request):
         if p.get("supplier") and not sku:
             raise HTTPException(400, f"{p['name']} isn't available in {' / '.join(x for x in (line.size, line.color) if x) or 'that option'}")
         items.append(OrderItem(product_id=p["id"], name=p["name"], size=line.size, color=line.color,
-                               quantity=qty, unit_cents=p["price_cents"], image=(p.get("images") or [""])[0],
+                               quantity=qty, unit_cents=p["price_cents"], image=(effective_images(p) or [""])[0],
                                supplier=p.get("supplier") or "", supplier_sku=sku))
         desc = " / ".join(x for x in (line.size, line.color) if x) or None
         pd = {"name": p["name"], "tax_code": "txcd_99999999", "metadata": {"product_id": p["id"]}}

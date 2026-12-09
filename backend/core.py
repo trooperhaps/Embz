@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from dotenv import load_dotenv
 from fastapi import Header, HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
@@ -94,6 +94,29 @@ class Color(BaseModel):
     hex: str = "#111111"
 
 
+MAX_CUSTOM_IMAGES = 20
+
+
+def clean_image_list(value) -> list[str]:
+    """Trim, drop blanks/non-strings, dedupe preserving order, cap length."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value:
+        if isinstance(item, str) and item.strip() and item.strip() not in out:
+            out.append(item.strip())
+    return out[:MAX_CUSTOM_IMAGES]
+
+
+def effective_images(product: dict) -> list[str]:
+    """Custom operator images first, then supplier images, deduped."""
+    out = []
+    for item in clean_image_list(product.get("custom_images")) + clean_image_list(product.get("images")):
+        if item not in out:
+            out.append(item)
+    return out
+
+
 class Product(BaseDocument):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
@@ -101,6 +124,7 @@ class Product(BaseDocument):
     price_cents: int = Field(ge=50)
     compare_at_cents: int | None = None
     images: list[str] = []
+    custom_images: list[str] = []
     sizes: list[str] = []
     no_size: bool = False
     colors: list[Color] = []
@@ -120,6 +144,11 @@ class Product(BaseDocument):
     created_by: str = "admin"
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)
+
+    @field_validator("custom_images", mode="before")
+    @classmethod
+    def clean_custom_images(cls, value):
+        return clean_image_list(value)
 
     @model_validator(mode="after")
     def compare_at_not_below_price(self):
@@ -167,8 +196,7 @@ def publish_errors(p: dict) -> list[str]:
     if compare is not None and (not isinstance(compare, int) or isinstance(compare, bool)
                                  or (isinstance(price, int) and compare < price)):
         errors.append("compare-at price must be blank or at least the price")
-    images = p.get("images") or []
-    if not isinstance(images, list) or not any(isinstance(x, str) and x.strip() for x in images):
+    if not effective_images(p):
         errors.append("at least one image is required")
     if not str(p.get("description") or "").strip():
         errors.append("description is required")
