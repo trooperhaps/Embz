@@ -12,9 +12,9 @@ export function VaultEmpty() {
   const submit = async (e) => {
     e.preventDefault();
     try {
-      await api.post("/subscribe", { email });
+      const { data } = await api.post("/subscribe", { email, source: "vault" });
       setDone(true);
-      toast.success("You're on the list. First access is yours.");
+      toast.success(data.message || "Check your inbox to confirm your subscription.");
     } catch (err) { toast.error(errMsg(err)); }
   };
   return (

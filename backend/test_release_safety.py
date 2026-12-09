@@ -47,6 +47,44 @@ def test_pod_submission_disabled_in_preview(monkeypatch):
     assert TestClient(app).post("/api/admin/pod/send/yoycol/example").status_code == 403
 
 
+def test_pod_submission_disabled_in_development(monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "development")
+    app = FastAPI()
+    app.dependency_overrides[pod_import.require_admin] = lambda: None
+    app.include_router(pod_import.admin)
+    assert TestClient(app).post("/api/admin/pod/send/yoycol/example").status_code == 403
+
+
+def test_pod_auto_dispatch_is_default_off_even_when_connected(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    monkeypatch.setattr(pod_import, "connected", lambda prov: True)
+    monkeypatch.setattr(pod_import, "get_settings", AsyncMock(
+        return_value={"pod": {"yoycol": {"enabled": False}, "merchize": {"enabled": False}}}))
+    sender = AsyncMock(side_effect=AssertionError("Must not dispatch to supplier"))
+    monkeypatch.setitem(pod_import.SENDERS, "yoycol", sender)
+    claim = AsyncMock()
+    monkeypatch.setattr(pod_import, "db", SimpleNamespace(orders=SimpleNamespace(update_one=claim)))
+    order = {"id": "fixture", "items": [{"supplier": "yoycol", "supplier_sku": "sku|design"}]}
+    asyncio.run(pod_import.send(order, "yoycol"))
+    sender.assert_not_called()
+    claim.assert_not_called()
+
+
+def test_pod_auto_dispatch_blocked_in_development_even_when_enabled(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("VERCEL_ENV", "development")
+    monkeypatch.setattr(pod_import, "connected", lambda prov: True)
+    sender = AsyncMock(side_effect=AssertionError("Must not dispatch to supplier"))
+    monkeypatch.setitem(pod_import.SENDERS, "yoycol", sender)
+    order = {"id": "fixture", "items": [{"supplier": "yoycol", "supplier_sku": "sku|design"}]}
+    asyncio.run(pod_import.send(order, "yoycol"))
+    sender.assert_not_called()
+
+
 def test_reward_rejects_client_score_by_default(monkeypatch):
     monkeypatch.delenv("ALLOW_UNVERIFIED_REWARD_CLAIMS", raising=False)
     monkeypatch.setattr(rewards, "get_settings", AsyncMock(return_value={"rewards": {"enabled": True}}))

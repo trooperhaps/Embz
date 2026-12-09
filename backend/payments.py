@@ -1,3 +1,5 @@
+import hashlib
+import json
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -9,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from starlette.concurrency import run_in_threadpool
 
-from core import Order, OrderItem, db, lookup_variant, now_iso
+from core import Order, OrderItem, db, lookup_variant, now_iso, rate_limit
 import emailer
 import pod_import
 import rewards
@@ -85,6 +87,9 @@ class CheckoutRequest(BaseModel):
     email: EmailStr | None = None
     discount_code: str | None = Field(default=None, max_length=80)
     discount_codes: list[str] = Field(default_factory=list, max_length=5)
+    # Client-generated per checkout attempt; reused only when retrying the
+    # same attempt so a network retry cannot create a second order/session.
+    checkout_key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{16,128}$")
 
 
 class ClaimReq(BaseModel):
@@ -110,15 +115,77 @@ async def claim_reward(req: ClaimReq, request: Request):
     return {k: doc[k] for k in ("code", "percent", "expires_at", "used")}
 
 
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def validated_commerce(c: dict) -> str:
+    """Fail closed on unconfigured commerce settings instead of charging a
+    guessed currency/amount. EMBZ settles in AUD; prices and shipping in the
+    catalog/settings are integer AUD cents once currency is set to aud."""
+    cur = str(c.get("currency") or "").strip().lower()
+    if cur != "aud":
+        raise HTTPException(503, "Checkout is not configured for AUD payments yet")
+    if not _is_int(c.get("shipping_flat_cents")) or c["shipping_flat_cents"] <= 0:
+        raise HTTPException(503, "Checkout shipping is not configured yet")
+    if not _is_int(c.get("free_shipping_threshold_cents")) or c["free_shipping_threshold_cents"] < 0:
+        raise HTTPException(503, "Checkout shipping is not configured yet")
+    if not _is_int(c.get("max_qty_per_item")) or c["max_qty_per_item"] < 1:
+        raise HTTPException(503, "Checkout quantity limits are not configured yet")
+    countries = c.get("shipping_countries")
+    if (not isinstance(countries, list) or not countries or
+            any(not isinstance(x, str) or len(x) != 2 or not x.isalpha() or x != x.upper() for x in countries)):
+        raise HTTPException(503, "Checkout shipping countries are not configured yet")
+    if not isinstance(c.get("allow_backorder"), bool):
+        raise HTTPException(503, "Checkout stock settings are not configured yet")
+    return cur
+
+
+def checkout_fingerprint(req: CheckoutRequest, origin: str) -> str:
+    payload = {
+        "items": [line.model_dump() for line in req.items],
+        "origin": origin,
+        "email": (req.email or "").casefold(),
+        "codes": sorted({code.strip().upper() for code in [*req.discount_codes, req.discount_code or ""] if code.strip()}),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+async def existing_checkout(req: CheckoutRequest, fingerprint: str) -> dict | None:
+    """Return the already-created session for a retried checkout attempt."""
+    if not req.checkout_key:
+        return None
+    prior = await db.orders.find_one({"checkout_key": req.checkout_key}, {"_id": 0})
+    if not prior:
+        return None
+    if prior.get("checkout_fingerprint") != fingerprint:
+        raise HTTPException(409, "This checkout attempt was already used for a different cart")
+    if prior.get("payment_status") in ("failed", "expired"):
+        # Release the key so the buyer can start a fresh attempt.
+        await db.orders.update_one({"id": prior["id"], "checkout_key": req.checkout_key},
+                                   {"$set": {"checkout_key": f"{req.checkout_key}:{prior['id']}"}})
+        return None
+    if prior.get("session_id") and prior.get("checkout_url"):
+        return {"checkout_url": prior["checkout_url"], "session_id": prior["session_id"]}
+    raise HTTPException(409, "Checkout is already in progress, please wait a moment and retry")
+
+
 @router.post("/checkout")
 async def checkout(req: CheckoutRequest, request: Request):
     origin = checkout_origin(req.origin_url, request)
     if any(len(code) > 80 for code in req.discount_codes):
         raise HTTPException(400, "Invalid discount code")
+    fingerprint = checkout_fingerprint(req, origin)
+    if (prior := await existing_checkout(req, fingerprint)) is not None:
+        return prior
+    await rate_limit("checkout", request.client.host if request.client else "unknown", 20, database=db)
     stripe_ready()
     s = await get_settings()
     c = s["commerce"]
-    cur = c["currency"]
+    cur = validated_commerce(c)
+    max_stack = s["rewards"].get("max_stack_percent", 50)
+    if not _is_int(max_stack) or not 0 <= max_stack <= 100:
+        raise HTTPException(503, "Checkout discounts are not configured yet")
     items, line_items, wanted, wanted_size, wanted_variant = [], [], {}, {}, {}
     for line in req.items:
         q = line.quantity
@@ -132,6 +199,8 @@ async def checkout(req: CheckoutRequest, request: Request):
         p = await db.products.find_one({"id": line.product_id, "status": "active"}, {"_id": 0})
         if not p:
             raise HTTPException(400, "A product in your cart is no longer available")
+        if not _is_int(p.get("price_cents")) or p["price_cents"] < 50 or not _is_int(p.get("stock")) or p["stock"] < 0:
+            raise HTTPException(503, "A product in your cart is not configured for checkout yet")
         qty = line.quantity
         sizes = p.get("sizes") or []
         colors = {v["name"] for v in p.get("colors") or []}
@@ -160,11 +229,13 @@ async def checkout(req: CheckoutRequest, request: Request):
     for code in codes:
         if code.get("email") and (not req.email or code["email"].casefold() != req.email.casefold()):
             raise HTTPException(400, "A discount is not valid for this email")
-    pct, credit, shipping = rewards.price_codes(codes, subtotal, shipping, s["rewards"].get("max_stack_percent", 50))
+    pct, credit, shipping = rewards.price_codes(codes, subtotal, shipping, max_stack)
     discount = min(max(0, subtotal - 50), round(subtotal * pct / 100) + credit)
     order = Order(items=items, subtotal_cents=subtotal, shipping_cents=shipping, total_cents=subtotal + shipping - discount, currency=cur,
                   discount_code=" + ".join(d["code"] for d in codes), discount_codes=[d["code"] for d in codes], discount_cents=discount)
     order.track_url = f"{origin}/track/{order.track_token}"
+    order.checkout_key = req.checkout_key or ""
+    order.checkout_fingerprint = fingerprint if req.checkout_key else ""
     kwargs = dict(
         mode="payment", line_items=line_items,
         success_url=f"{origin}/payment/success?session_id={{CHECKOUT_SESSION_ID}}",
@@ -181,7 +252,15 @@ async def checkout(req: CheckoutRequest, request: Request):
         kwargs["customer_email"] = req.email
     # Store the order first so a webhook can recover a session if the request
     # stops after Stripe accepted it but before linking its session ID.
-    await db.orders.insert_one({**order.to_mongo(), "allow_backorder": c["allow_backorder"]})
+    try:
+        await db.orders.insert_one({**order.to_mongo(), "allow_backorder": c["allow_backorder"]})
+    except Exception as exc:
+        # Unique checkout_key index: a concurrent retry of the same attempt
+        # resolves to the first order/session instead of a duplicate.
+        if req.checkout_key and type(exc).__name__ == "DuplicateKeyError":
+            if (prior := await existing_checkout(req, fingerprint)) is not None:
+                return prior
+        raise
     session_started = False
     expires_at = kwargs.get("expires_at")
     try:
@@ -209,7 +288,7 @@ async def checkout(req: CheckoutRequest, request: Request):
             raise
         logger.warning("Stripe checkout failed (%s)", type(exc).__name__)
         raise HTTPException(502, "Payment provider unavailable, please try again")
-    await db.orders.update_one({"id": order.id}, {"$set": {"session_id": session.id}})
+    await db.orders.update_one({"id": order.id}, {"$set": {"session_id": session.id, "checkout_url": session.url}})
     try:
         await db.events.insert_one({"type": "checkout_start", "order_id": order.id, "at": now_iso()})
     except Exception:
@@ -288,7 +367,12 @@ async def mark_paid(sess: dict) -> None:
     # consumption commit atomically, even if Stripe repeats the event.
     async with await db.orders.database.client.start_session() as txn:
         order = await txn.with_transaction(lambda tx: apply_paid_order(sess, tx))
-    if not order or order["payment_status"] != "paid" or not order.get("stock_applied"):
+    if not order:
+        # Verified event for an order we do not know: acknowledge so Stripe
+        # stops retrying, but leave a reconcilable trace (session ID only).
+        logger.error("Stripe paid session has no matching order (session %s)", sess.get("id"))
+        return
+    if order["payment_status"] != "paid" or not order.get("stock_applied"):
         return
     # Old completed rows have no effects flag: don't re-dispatch historical
     # fulfillment. New rows can retry from another verified Stripe delivery.
@@ -299,6 +383,7 @@ async def mark_paid(sess: dict) -> None:
         await rewards.issue_cashback(order)
         await pod_import.fulfill_all(order)
         await emailer.send_order_email(order["id"], "confirmation")
+        await emailer.send_owner_order_alert(order["id"])
     await db.orders.update_one({"id": order["id"]}, {"$set": {"payment_effects_complete": True}})
 
 
@@ -307,15 +392,10 @@ async def payment_status(session_id: str):
     o = await db.orders.find_one({"session_id": session_id}, {"_id": 0})
     if not o:
         raise HTTPException(404, "Payment not found")
-    if o["payment_status"] in OPEN or o.get("payment_effects_complete") is False:
-        stripe_ready()
-        try:
-            sess = await run_in_threadpool(stripe.checkout.Session.retrieve, session_id)
-            if sess.payment_status in PAID:
-                await mark_paid(dict(sess))
-                o = await db.orders.find_one({"session_id": session_id}, {"_id": 0})
-        except stripe.StripeError:
-            pass
+    # Read-only polling for the success page: visiting the return URL never
+    # settles an order. Only a signature-verified Stripe webhook (mark_paid)
+    # can move an order to paid, so an unpaid/cancelled session stays pending
+    # here until Stripe reports otherwise through the webhook.
     return {"session_id": session_id, "status": o["status"], "payment_status": o["payment_status"], "number": o["number"],
             "track_token": o.get("track_token") if o["payment_status"] == "paid" else None,
             "total_cents": o["total_cents"], "currency": o["currency"],
@@ -349,6 +429,8 @@ async def stripe_webhook(request: Request):
         order = await db.orders.find_one_and_update(
             {**payment_order_filter(obj), "payment_status": "pending"},
             {"$set": {"status": state, "payment_status": state, "updated_at": now_iso()}})
+        if not order:
+            logger.warning("Stripe %s event has no matching pending order (session %s)", t, obj.get("id"))
         if order and state == "expired":
             await db.discount_codes.update_many({"reserved_order": order["id"], "used": False},
                                                {"$unset": {"reserved_order": "", "reserved_until": ""}})

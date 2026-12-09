@@ -91,11 +91,11 @@ async def reserve_codes(docs: list[dict], order_id: str) -> None:
 
 def price_codes(docs: list[dict], subtotal: int, shipping: int, max_pct: int) -> tuple[int, int, int]:
     """Returns (percent applied, credit applied, shipping) for stacked codes."""
-    pct = min(max_pct, sum(d.get("percent", 0) for d in docs if d.get("kind", "percent") == "percent"))
+    pct = max(0, min(max_pct, sum(max(0, d.get("percent", 0)) for d in docs if d.get("kind", "percent") == "percent")))
     if any(d.get("kind") == "free_shipping" for d in docs):
         shipping = 0
     after = subtotal - round(subtotal * pct / 100)
-    credit = min(sum(d.get("amount_cents", 0) for d in docs if d.get("kind") == "credit"), max(0, after - 50))
+    credit = max(0, min(sum(max(0, d.get("amount_cents", 0)) for d in docs if d.get("kind") == "credit"), max(0, after - 50)))
     return pct, credit, shipping
 
 

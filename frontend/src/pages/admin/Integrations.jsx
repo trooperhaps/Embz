@@ -32,8 +32,8 @@ export default function Integrations() {
       </PageTitle>
       <div className="grid gap-6 lg:grid-cols-2">
         <Panel title="Payments" testid="integrations-payments">
-          <p className="font-mono text-sm"><span className="mr-2 inline-block h-2 w-2 rounded-full bg-[var(--acid)]" />Stripe checkout is connected and ready (test mode).</p>
-          <p className="mt-2 font-mono text-xs text-[var(--muted-ink)]">Cards, Apple Pay and Google Pay. To take real money, claim your Stripe account from the link in the chat or the Payments tab — the store switches to live automatically.</p>
+          <p className="font-mono text-sm"><span className="mr-2 inline-block h-2 w-2 rounded-full bg-[var(--gold)]" />Stripe status is not verified on this page — check Stripe and deployment configuration.</p>
+          <p className="mt-2 font-mono text-xs text-[var(--muted-ink)]">Live payments require a verified Stripe account, production keys and a signed webhook configured in the deployment environment. Nothing switches to live automatically.</p>
         </Panel>
         <Panel title="Social & sales channels" testid="integrations-social">
           <div className="grid gap-3 sm:grid-cols-2">

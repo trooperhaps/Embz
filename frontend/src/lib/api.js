@@ -35,8 +35,8 @@ export const errMsg = (e) => {
 };
 
 
-export const money = (cents, cur = "usd") =>
-  new Intl.NumberFormat(undefined, { style: "currency", currency: (cur || "usd").toUpperCase() }).format((cents || 0) / 100);
+export const money = (cents, cur = "aud") =>
+  new Intl.NumberFormat(undefined, { style: "currency", currency: (cur || "aud").toUpperCase() }).format((cents || 0) / 100);
 
 export const visitor = (() => {
   let v;

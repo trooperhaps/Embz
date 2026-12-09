@@ -24,7 +24,9 @@ export function Footer() {
           <p className="text-accent">Info</p>
           {settings.brand.support_email && <a href={`mailto:${settings.brand.support_email}`} className="block text-[var(--ink2)] hover:text-white" data-testid="footer-support-email">{settings.brand.support_email}</a>}
           <a href="/#shop" className="block text-[var(--ink2)] hover:text-white">Shop</a>
-          <Link to="/admin/gate" className="block text-[var(--muted-ink)] hover:text-white" data-testid="footer-admin-link">Operator ⌁</Link>
+          {[["Shipping", "/shipping"], ["Returns", "/returns"], ["Privacy", "/privacy"], ["Terms", "/terms"], ["Contact", "/contact"]].map(([label, to]) => (
+            <Link key={to} to={to} className="block text-[var(--ink2)] hover:text-white" data-testid={`footer-link-${label.toLowerCase()}`}>{label}</Link>
+          ))}
           <p className="pt-6 text-[10px] text-[var(--muted-ink)]">© {new Date().getFullYear()} {settings.brand.name}</p>
         </div>
       </div>

@@ -44,12 +44,13 @@ def test_readiness_and_unhandled_exception_redaction(monkeypatch, caplog):
 
 
 def test_admin_gate_blocks_attempts_and_stores_hashed_sessions(monkeypatch):
-    attempts = AsyncMock(side_effect=[{"attempts": 1}, {"attempts": 9}])
+    counts = iter([1, 1, 9])  # client failure, global failure, client locked
+    attempts = AsyncMock(side_effect=lambda *a, **k: {"attempts": next(counts)})
     sessions = SimpleNamespace(insert_one=AsyncMock(), find_one=AsyncMock(
         return_value={"expires_at": "9999-01-01T00:00:00+00:00"}))
     monkeypatch.setenv("ADMIN_ACCESS_CODE", "local-test-only")
     monkeypatch.setattr(core, "db", SimpleNamespace(
-        admin_login_attempts=SimpleNamespace(find_one_and_update=attempts),
+        admin_login_attempts=SimpleNamespace(find_one_and_update=attempts, delete_one=AsyncMock()),
         admin_sessions=sessions,
     ))
     with raises(server.HTTPException) as invalid:
@@ -102,3 +103,26 @@ def test_settings_views_redact_provider_keys():
     assert "ai" not in public and "pod" not in public and "unknown_internal_field" not in public["brand"]
     assert admin["ai"]["custom_api_key"] == "••••"
     assert admin["pod"]["printify"]["api_key"] == "••••"
+
+
+def test_admin_login_success_resets_counter(monkeypatch):
+    attempts = AsyncMock(return_value={"attempts": 3})
+    delete = AsyncMock()
+    monkeypatch.setenv("ADMIN_ACCESS_CODE", "local-test-only")
+    monkeypatch.setattr(core, "db", SimpleNamespace(
+        admin_login_attempts=SimpleNamespace(find_one_and_update=attempts, delete_one=delete)))
+    asyncio.run(core.check_code("local-test-only", "127.0.0.1"))
+    delete.assert_awaited_once()
+    assert delete.call_args.args[0]["_id"] != "global"
+
+
+def test_rate_limit_blocks_over_limit(monkeypatch):
+    counts = iter([1, 2, 3])
+    bump = AsyncMock(side_effect=lambda *a, **k: {"attempts": next(counts)})
+    monkeypatch.setattr(core, "db", SimpleNamespace(
+        rate_limits=SimpleNamespace(find_one_and_update=bump)))
+    asyncio.run(core.rate_limit("track", "127.0.0.1", 2))
+    asyncio.run(core.rate_limit("track", "127.0.0.1", 2))
+    with raises(server.HTTPException) as limited:
+        asyncio.run(core.rate_limit("track", "127.0.0.1", 2))
+    assert limited.value.status_code == 429

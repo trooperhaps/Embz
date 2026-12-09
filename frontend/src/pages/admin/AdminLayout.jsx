@@ -52,8 +52,8 @@ export default function AdminLayout() {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="sticky top-0 z-30 flex h-11 items-center justify-between gap-4 border-b border-[var(--line)] bg-[#08080A]/90 px-5 font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--muted-ink)] backdrop-blur-xl">
-          <span className="flex items-center gap-2"><span className="pulse-dot h-1.5 w-1.5 rounded-full bg-[var(--acid)]" /> System online</span>
-          <span className="hidden items-center gap-2 sm:flex"><Activity size={12} /> Stripe · AI · Storage linked</span>
+          <span className="flex items-center gap-2"><span className="pulse-dot h-1.5 w-1.5 rounded-full bg-[var(--acid)]" /> Admin console</span>
+          <span className="hidden items-center gap-2 sm:flex"><Activity size={12} /> Check Integrations for live status</span>
           <span data-testid="admin-clock">{clock.toLocaleTimeString()}</span>
         </div>
         <div className="flex gap-1 overflow-x-auto border-b border-[var(--line)] p-2 md:hidden">

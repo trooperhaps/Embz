@@ -20,7 +20,7 @@ from pymongo.errors import DuplicateKeyError
 import emailer
 import printful
 from core import Product, db, normalize_stock, now_iso, require_admin, variant_key
-from settings_store import get_settings, save_settings
+from settings_store import get_settings
 
 logger = logging.getLogger(__name__)
 admin = APIRouter(prefix="/api/admin/pod", dependencies=[Depends(require_admin)])
@@ -165,11 +165,8 @@ async def import_one(prov: str, ext: str, markup: float) -> str:
     p.id, p.created_at, p.updated_at = str(uuid.uuid4()), now_iso(), now_iso()
     normalize_stock(p)
     await db.products.insert_one(p.to_mongo() | {"pod_variants": s["pod_variants"], "source": s["source"], "needs_price": s["needs_price"]})
-    if prov == "printful":
-        st = await get_settings()
-        if not st["pod"]["printful"].get("enabled"):
-            st["pod"]["printful"]["enabled"] = True
-            await save_settings(st)
+    # Importing never enables a supplier: pod.<supplier>.enabled stays an
+    # explicit operator decision in admin settings.
     return p.id
 
 
@@ -301,10 +298,19 @@ SENDERS = {"yoycol": send_yoycol, "merchize": send_merchize}
 
 
 async def send(order: dict, prov: str, force: bool = False) -> None:
-    if os.getenv("VERCEL_ENV") == "preview" or order.get("test_mode"):
+    # Hard guard, not just omitted credentials: never dispatch from a
+    # non-production deployment or for a test-mode order.
+    if os.getenv("VERCEL_ENV") in {"preview", "development"} or order.get("test_mode"):
         return
     if not any(i.get("supplier") == prov for i in order["items"]) or not connected(prov):
         return
+    if not force:
+        # Automatic fulfilment is default-off per supplier (settings default
+        # enabled=False). Credentials alone must not start dispatch; only a
+        # deliberate admin send (force=True) bypasses the toggle.
+        cfg = (await get_settings())["pod"].get(prov) or {}
+        if not cfg.get("enabled"):
+            return
     blocked = ["submitting", "submitted", "needs_review"]
     claim = await db.orders.update_one({"id": order["id"], f"supplier_status.{prov}": {"$nin": blocked}},
                                        {"$set": {f"supplier_status.{prov}": "submitting", f"supplier_errors.{prov}": ""}})
@@ -329,8 +335,8 @@ async def fulfill_all(order: dict) -> None:
 
 @admin.post("/send/{prov}/{oid}")
 async def send_now(prov: str, oid: str):
-    if os.getenv("VERCEL_ENV") == "preview":
-        raise HTTPException(403, "Supplier submission is disabled in preview")
+    if os.getenv("VERCEL_ENV") in {"preview", "development"}:
+        raise HTTPException(403, "Supplier submission is disabled in this environment")
     if prov not in SENDERS:
         raise HTTPException(400, "Use the Printful button for Printful orders")
     o = await db.orders.find_one({"id": oid}, {"_id": 0})

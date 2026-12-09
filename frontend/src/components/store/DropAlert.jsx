@@ -18,11 +18,11 @@ export function DropAlert() {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.post("/subscribe", { email });
+      const { data } = await api.post("/subscribe", { email, source: "drop-alert" });
       setEmail(""); setHp(0);
       tone(196, { type: "sawtooth", dur: 0.5, slide: 0.3, vol: 0.06 });
-      awardXP("boss", 750, "Boss defeated — you're on the list");
-      toast.success("Locked in. You'll hear about the next drop first.");
+      awardXP("boss", 750, "Boss defeated — confirm in your inbox");
+      toast.success(data.message || "Check your inbox to confirm your subscription.");
     } catch (err) { toast.error(errMsg(err)); }
     setBusy(false);
   };

@@ -5,12 +5,12 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from dotenv import load_dotenv
 from fastapi import Header, HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
@@ -102,16 +102,17 @@ class Product(BaseDocument):
     compare_at_cents: int | None = None
     images: list[str] = []
     sizes: list[str] = []
+    no_size: bool = False
     colors: list[Color] = []
     tags: list[str] = []
     category: str = "apparel"
-    stock: int = 0
+    stock: int = Field(default=0, ge=0)
     size_stock: dict[str, int] = {}
     supplier: str = ""
     variant_map: dict[str, str] = {}
     print_files: dict[str, str] = {}
     brand_check: dict = {}
-    status: str = "draft"
+    status: Literal["draft", "active", "archived"] = "draft"
     featured: bool = False
     drop_label: str = ""
     materials: str = ""
@@ -119,6 +120,12 @@ class Product(BaseDocument):
     created_by: str = "admin"
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)
+
+    @model_validator(mode="after")
+    def compare_at_not_below_price(self):
+        if self.compare_at_cents is not None and self.compare_at_cents < self.price_cents:
+            raise ValueError("Compare-at price must not be below the price")
+        return self
 
 
 def split_stock(total: int, sizes: list[str]) -> dict[str, int]:
@@ -148,6 +155,37 @@ def variant_key(size: str, color: str) -> str:
 def lookup_variant(m: dict, size: str, color: str) -> str:
     return str(m.get(variant_key(size, color)) or "")
 
+def publish_errors(p: dict) -> list[str]:
+    """Completeness gate for making a product live. Empty list = publishable."""
+    errors = []
+    if not str(p.get("name") or "").strip():
+        errors.append("name is required")
+    price = p.get("price_cents")
+    if not isinstance(price, int) or isinstance(price, bool) or price < 50:
+        errors.append("price must be at least 50 cents")
+    compare = p.get("compare_at_cents")
+    if compare is not None and (not isinstance(compare, int) or isinstance(compare, bool)
+                                 or (isinstance(price, int) and compare < price)):
+        errors.append("compare-at price must be blank or at least the price")
+    images = p.get("images") or []
+    if not isinstance(images, list) or not any(isinstance(x, str) and x.strip() for x in images):
+        errors.append("at least one image is required")
+    if not str(p.get("description") or "").strip():
+        errors.append("description is required")
+    sizes = [x for x in (p.get("sizes") or []) if isinstance(x, str) and x.strip()]
+    if not sizes and not p.get("no_size"):
+        errors.append("sizes are required (or mark the product as no-size)")
+    if p.get("supplier"):
+        colors = [c.get("name") if isinstance(c, dict) else getattr(c, "name", "") for c in (p.get("colors") or [])]
+        colors = [c for c in colors if c] or [""]
+        variant_map = p.get("variant_map") or {}
+        missing = [f"{size or 'no size'}/{color or 'no colour'}"
+                   for size in (sizes or [""]) for color in colors
+                   if not lookup_variant(variant_map, size, color)]
+        if missing:
+            errors.append("supplier variant mapping is incomplete: " + ", ".join(missing[:8]))
+    return errors
+
 
 class OrderItem(BaseModel):
     product_id: str
@@ -165,6 +203,9 @@ class Order(BaseDocument):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     number: str = Field(default_factory=lambda: "ORD-" + secrets.token_hex(3).upper())
     session_id: str = ""
+    checkout_key: str = ""
+    checkout_fingerprint: str = ""
+    checkout_url: str = ""
     items: list[OrderItem]
     subtotal_cents: int
     shipping_cents: int
@@ -189,6 +230,33 @@ class Order(BaseDocument):
     updated_at: str = Field(default_factory=now_iso)
 
 
+async def _bump_counter(collection, key: str, bucket: int, cap: int, window_seconds: int) -> int:
+    """Atomically increment a fixed-window counter; returns the new count."""
+    update = [{"$set": {
+        "attempts": {"$cond": [{"$eq": ["$bucket", bucket]},
+                                {"$min": [cap, {"$add": ["$attempts", 1]}]}, 1]},
+        "bucket": bucket,
+        "expires_at": now() + timedelta(seconds=window_seconds),
+    }}]
+    try:
+        count = await collection.find_one_and_update(
+            {"_id": key}, update, upsert=True, return_document=ReturnDocument.AFTER)
+    except DuplicateKeyError:
+        count = await collection.find_one_and_update(
+            {"_id": key}, update, return_document=ReturnDocument.AFTER)
+    return int(count["attempts"]) if count else cap
+
+
+async def rate_limit(scope: str, ip: str, limit: int, window_seconds: int = 600, database=None) -> None:
+    """Conservative fixed-window limit per client IP for public writes.
+    Never use caller-provided forwarding headers as the counter key."""
+    bucket = int(now().timestamp()) // window_seconds
+    key = hashlib.sha256(f"{scope}:{ip}".encode()).hexdigest()
+    attempts = await _bump_counter((database or db).rate_limits, key, bucket, limit + 1, window_seconds)
+    if attempts > limit:
+        raise HTTPException(429, "Too many requests. Try again in a few minutes.")
+
+
 # Use one atomic MongoDB counter per client in each fixed 10-minute window.
 # Never use caller-provided forwarding headers as the counter key.
 async def check_code(code: str, ip: str) -> None:
@@ -197,25 +265,19 @@ async def check_code(code: str, ip: str) -> None:
         raise HTTPException(503, "Admin access is not configured")
     bucket = int(now().timestamp()) // 600
     client_id = hashlib.sha256(ip.encode()).hexdigest()
-    query = {"_id": client_id}
-    update = [{"$set": {
-        "attempts": {"$cond": [{"$eq": ["$bucket", bucket]},
-                                {"$min": [9, {"$add": ["$attempts", 1]}]}, 1]},
-        "bucket": bucket,
-    }}]
-    try:
-        count = await db.admin_login_attempts.find_one_and_update(
-            query, update, upsert=True, return_document=ReturnDocument.AFTER
-        )
-    except DuplicateKeyError:
-        # Two first attempts can race to create the same counter.
-        count = await db.admin_login_attempts.find_one_and_update(
-            query, update, return_document=ReturnDocument.AFTER
-        )
-    if not count or count["attempts"] > 8:
+    attempts = await _bump_counter(db.admin_login_attempts, client_id, bucket, 9, 600)
+    if attempts > 8:
         raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
     if not hmac.compare_digest(code.encode(), expected.encode()):
+        # Global failure backoff: distributed guessing trips a shared ceiling
+        # even when each source stays under its own limit.
+        failures = await _bump_counter(db.admin_login_attempts, "global", bucket, 201, 600)
+        if failures > 200:
+            raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
         raise HTTPException(401, "Access denied")
+    # Success clears this client's counter so a legitimate operator is not
+    # locked out by earlier typos.
+    await db.admin_login_attempts.delete_one({"_id": client_id})
 
 
 def admin_token_queries(token: str) -> dict:
@@ -227,8 +289,9 @@ def admin_token_queries(token: str) -> dict:
 async def create_admin_session() -> str:
     token = secrets.token_urlsafe(32)
     digest, _ = admin_token_queries(token)["token"]["$in"]
+    expiry = now() + timedelta(days=7)
     await db.admin_sessions.insert_one(
-        {"token": digest, "expires_at": (now() + timedelta(days=7)).isoformat()}
+        {"token": digest, "expires_at": expiry.isoformat(), "expires_at_dt": expiry}
     )
     return token
 
