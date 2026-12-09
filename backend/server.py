@@ -27,6 +27,7 @@ import lookbooks
 import pod_import
 import rewards
 import emailer
+import embz_mail
 import mailchimp
 import payments
 import printful
@@ -68,10 +69,20 @@ INDEXES: dict[str, list[IndexModel]] = {
     "ai_sessions": [IndexModel([("id", ASCENDING)], name="id", unique=True)],
     "files": [IndexModel([("storage_path", ASCENDING)], name="path", unique=True,
                           partialFilterExpression={"storage_path": {"$type": "string", "$gt": ""}})],
-    "subscribers": [IndexModel([("email", ASCENDING)], name="email", unique=True)],
+    "subscribers": [IndexModel([("email", ASCENDING)], name="email", unique=True),
+                    IndexModel([("status", ASCENDING), ("email", ASCENDING)], name="status_email"),
+                    IndexModel([("confirm_token_hash", ASCENDING)], name="confirm_token", unique=True,
+                               partialFilterExpression={"confirm_token_hash": {"$type": "string", "$gt": ""}}),
+                    IndexModel([("unsubscribe_token_hash", ASCENDING)], name="unsubscribe_token", unique=True,
+                               partialFilterExpression={"unsubscribe_token_hash": {"$type": "string", "$gt": ""}})],
     "discount_codes": [IndexModel([("code", ASCENDING)], name="code", unique=True), IndexModel([("visitor", ASCENDING)], name="visitor")],
     "scores": [IndexModel([("visitor", ASCENDING)], name="visitor", unique=True), IndexModel([("score", DESCENDING)], name="score_desc")],
-    "campaigns": [IndexModel([("created_at", DESCENDING)], name="created_desc")],
+    "campaigns": [IndexModel([("created_at", DESCENDING)], name="created_desc"),
+                  IndexModel([("id", ASCENDING)], name="id", unique=True,
+                             partialFilterExpression={"id": {"$type": "string", "$gt": ""}}),
+                  IndexModel([("kind", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)], name="kind_status_created")],
+    "campaign_deliveries": [IndexModel([("campaign_id", ASCENDING), ("email", ASCENDING)], name="campaign_email", unique=True),
+                            IndexModel([("campaign_id", ASCENDING), ("status", ASCENDING)], name="campaign_status")],
     "drops": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("status", ASCENDING), ("launch_at", ASCENDING)], name="status_launch")],
     "lookbooks": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("status", ASCENDING), ("published_at", DESCENDING)], name="status_pub")],
     "pod_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True)],
@@ -211,23 +222,6 @@ async def track(e: TrackEvent, request: Request):
     if e.type not in ("page_view", "product_view", "add_to_cart"):
         raise HTTPException(400, "Unknown event")
     await db.events.insert_one({**e.model_dump(), "at": now_iso()})
-    return {"ok": True}
-
-
-class Subscribe(BaseModel):
-    email: EmailStr
-
-
-@api.post("/subscribe")
-async def subscribe(s: Subscribe, request: Request):
-    await rate_limit("subscribe", request.client.host if request.client else "unknown", 5)
-    await db.subscribers.update_one({"email": s.email.lower()}, {"$setOnInsert": {"email": s.email.lower(), "at": now_iso()}}, upsert=True)
-    try:
-        await asyncio.wait_for(mailchimp.sync_one(s.email.lower()), timeout=12)
-    except TimeoutError:
-        await db.subscribers.update_one(
-            {"email": s.email.lower()}, {"$set": {"mailchimp": "failed", "mailchimp_error": "Sync timed out"}}
-        )
     return {"ok": True}
 
 
@@ -484,7 +478,7 @@ async def analytics(days: int = Query(14, ge=1, le=365)):
     return {
         "revenue_cents": revenue, "orders": len(paid), "aov_cents": revenue // len(paid) if paid else 0,
         "products": await db.products.count_documents({"status": {"$ne": "archived"}}), "active_products": await db.products.count_documents({"status": "active"}),
-        "subscribers": await db.subscribers.count_documents({}), "visitors": visitors,
+        "subscribers": await db.subscribers.count_documents({"status": "confirmed"}), "visitors": visitors,
         "funnel": [{"stage": "Page views", "value": views}, {"stage": "Product views", "value": pviews},
                    {"stage": "Add to cart", "value": carts}, {"stage": "Checkout", "value": checkouts},
                    {"stage": "Paid", "value": len(recent_paid)}],
@@ -498,36 +492,16 @@ async def analytics(days: int = Query(14, ge=1, le=365)):
 
 @admin.get("/subscribers")
 async def subscribers():
-    return await db.subscribers.find({}, {"_id": 0}).sort("at", -1).to_list(5000)
+    docs = await db.subscribers.find({}, {"_id": 0, "confirm_token_hash": 0,
+                                          "unsubscribe_token_hash": 0}).sort("at", -1).to_list(5000)
+    for doc in docs:
+        doc["status"] = embz_mail._status_of(doc)
+    return docs
 
 
 @admin.get("/activity")
 async def activity():
     return await db.activity.find({}, {"_id": 0}).sort("at", -1).to_list(50)
-
-
-class Campaign(BaseModel):
-    title: str
-    channel: str
-    content: str
-
-
-@admin.get("/campaigns")
-async def campaigns():
-    return await db.campaigns.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
-
-
-@admin.post("/campaigns")
-async def save_campaign(c: Campaign):
-    doc = {**c.model_dump(), "id": str(uuid.uuid4()), "created_at": now_iso()}
-    await db.campaigns.insert_one(doc.copy())
-    return doc
-
-
-@admin.delete("/campaigns/{cid}")
-async def delete_campaign(cid: str):
-    await db.campaigns.delete_one({"id": cid})
-    return {"ok": True}
 
 
 app.include_router(api)
@@ -538,6 +512,8 @@ app.include_router(chat_files.router)
 app.include_router(payments.router)
 app.include_router(printful.admin)
 app.include_router(mailchimp.admin)
+app.include_router(embz_mail.public)
+app.include_router(embz_mail.admin)
 app.include_router(printful.public)
 app.include_router(jobs.router)
 app.include_router(pod_import.admin)

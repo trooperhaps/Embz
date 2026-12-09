@@ -16,12 +16,12 @@ export function MailchimpPanel({ cfg, set }) {
     setBusy(false);
   };
   return (
-    <Panel title="Mailchimp — drop-alert audience" className="lg:col-span-2" testid="integrations-mailchimp">
+    <Panel title="Mailchimp (optional, legacy) — EMBZ Mail is built in" className="lg:col-span-2" testid="integrations-mailchimp">
       {!st ? <Loader2 className="animate-spin" size={14} /> : !st.connected ? (
-        <p className="font-mono text-xs text-accent" data-testid="mailchimp-status">● Not connected{st.error ? ` — ${st.error}` : ""}</p>
+        <p className="font-mono text-xs text-accent" data-testid="mailchimp-status">● Not connected — not required. EMBZ Mail handles subscribers and campaigns in Marketing.{st.error ? ` — ${st.error}` : ""}</p>
       ) : (
         <div className="grid gap-4 md:grid-cols-4">
-          <p className="font-mono text-xs text-[var(--acid)] md:col-span-4" data-testid="mailchimp-status">● Connected — every new drop-alert sign-up is added to the audience below</p>
+          <p className="font-mono text-xs text-[var(--acid)] md:col-span-4" data-testid="mailchimp-status">● Connected (legacy sync only) — EMBZ Mail is the primary list; new sign-ups confirm through EMBZ Mail</p>
           <Field label="Audience">
             <select className={inputCls} value={cfg.list_id} onChange={(e) => set("mailchimp", "list_id", e.target.value)} data-testid="mailchimp-audience-select">
               <option value="">Choose…</option>

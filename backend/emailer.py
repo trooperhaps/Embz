@@ -19,22 +19,101 @@ def money(c: int, cur: str) -> str:
     return f"{c / 100:,.2f} {cur.upper()}"
 
 
+def _clean_name(name: str) -> str:
+    return re.sub(r"[<>\r\n]", "", name or "")[:60].strip() or "Store"
+
+
+def parse_from_address(raw: str | None, fallback_name: str = "Store") -> tuple[str, str] | None:
+    """Parse EMBZ_EMAIL_FROM: 'EMBZ <hello@example.com>' or a bare address."""
+    value = (raw or "").strip()
+    if not value:
+        return None
+    match = re.fullmatch(r"(?:([^<>]+?)\s*)?<([^<>\s]+@[^<>\s]+\.[^<>\s]+)>", value)
+    if match:
+        return _clean_name(match.group(1) or fallback_name), match.group(2).lower()
+    if re.fullmatch(r"[^<>\s]+@[^<>\s]+\.[^<>\s]+", value):
+        return _clean_name(fallback_name), value.lower()
+    return None
+
+
+def email_provider() -> str | None:
+    """First configured provider wins: Resend, then Brevo, then Emergent.
+
+    Resend/Brevo also require a verified EMBZ_EMAIL_FROM sender; a key
+    without one is *not* configured, so we never fake a send.
+    """
+    if os.environ.get("RESEND_API_KEY") and parse_from_address(os.environ.get("EMBZ_EMAIL_FROM")):
+        return "resend"
+    if os.environ.get("BREVO_API_KEY") and parse_from_address(os.environ.get("EMBZ_EMAIL_FROM")):
+        return "brevo"
+    if os.environ.get("EMERGENT_EMAIL_KEY"):
+        return "emergent"
+    return None
+
+
+def email_configured() -> bool:
+    return email_provider() is not None
+
+
+def email_status() -> dict:
+    provider = email_provider()
+    return {
+        "configured": provider is not None,
+        "provider": provider,
+        "from_configured": parse_from_address(os.environ.get("EMBZ_EMAIL_FROM")) is not None,
+        "environment_blocked": os.environ.get("VERCEL_ENV") in {"preview", "development"},
+    }
+
+
 async def send_email(*, to: list[str], subject: str, html: str, from_name: str, reply_to: str | None = None,
-                     idempotency_key: str | None = None) -> str:
+                     idempotency_key: str | None = None, text: str | None = None,
+                     headers: dict[str, str] | None = None) -> str:
     if os.environ.get("VERCEL_ENV") in {"preview", "development"}:
         raise HTTPException(503, "Outbound email disabled in this environment")
     _assert_safe_email(subject, html)
-    key = os.environ.get("EMERGENT_EMAIL_KEY")
-    if not key:
-        raise HTTPException(503, "Email is not configured yet")
-    payload = {"to": to, "subject": subject, "html": html, "from_name": re.sub(r"[<>\r\n]", "", from_name)[:60] or "Store"}
-    if reply_to:
-        payload["contact_email"] = reply_to
-    if idempotency_key:
-        payload["idempotency_key"] = idempotency_key
+    provider = email_provider()
+    if not provider:
+        raise HTTPException(503, "Email is not configured yet — set RESEND_API_KEY or BREVO_API_KEY plus EMBZ_EMAIL_FROM")
+    sender = parse_from_address(os.environ.get("EMBZ_EMAIL_FROM"), from_name)
+    clean_headers = {str(k): str(v) for k, v in (headers or {}).items()
+                     if re.fullmatch(r"[A-Za-z0-9-]+", str(k)) and "\r" not in str(v) and "\n" not in str(v)}
+    if provider == "resend":
+        url = "https://api.resend.com/emails"
+        req_headers = {"Authorization": f"Bearer {os.environ['RESEND_API_KEY']}"}
+        if idempotency_key:
+            req_headers["Idempotency-Key"] = idempotency_key[:256]
+        payload = {"from": f"{sender[0]} <{sender[1]}>", "to": to, "subject": subject, "html": html}
+        if text:
+            payload["text"] = text
+        if reply_to:
+            payload["reply_to"] = reply_to
+        if clean_headers:
+            payload["headers"] = clean_headers
+    elif provider == "brevo":
+        url = "https://api.brevo.com/v3/smtp/email"
+        req_headers = {"api-key": os.environ["BREVO_API_KEY"], "accept": "application/json"}
+        payload = {"sender": {"name": sender[0], "email": sender[1]},
+                   "to": [{"email": addr} for addr in to], "subject": subject, "htmlContent": html}
+        if text:
+            payload["textContent"] = text
+        if reply_to:
+            payload["replyTo"] = {"email": reply_to}
+        merged = dict(clean_headers)
+        if idempotency_key:
+            merged.setdefault("X-Idempotency-Key", idempotency_key[:256])
+        if merged:
+            payload["headers"] = merged
+    else:  # emergent (legacy proxy; no custom headers / from address support)
+        url = f"{EMAIL_BASE.rstrip('/')}/api/v1/email/send"
+        req_headers = {"X-Email-Key": os.environ["EMERGENT_EMAIL_KEY"]}
+        payload = {"to": to, "subject": subject, "html": html, "from_name": _clean_name(from_name)}
+        if reply_to:
+            payload["contact_email"] = reply_to
+        if idempotency_key:
+            payload["idempotency_key"] = idempotency_key
     try:
-        async with httpx.AsyncClient(timeout=12) as client:
-            resp = await client.post(f"{EMAIL_BASE.rstrip('/')}/api/v1/email/send", headers={"X-Email-Key": key}, json=payload)
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(url, headers=req_headers, json=payload)
     except httpx.HTTPError:
         raise HTTPException(502, "Email provider unreachable") from None
     try:
@@ -43,16 +122,16 @@ async def send_email(*, to: list[str], subject: str, html: str, from_name: str, 
         body = {}
     if not isinstance(body, dict):
         body = {}
-    if resp.status_code == 202:
-        return str(body.get("id", ""))
+    if resp.status_code in (200, 201, 202):
+        return str(body.get("id") or body.get("messageId") or "")
     if body.get("code") in BILLING_CODES:
         logger.warning("Outbound email temporarily paused by provider")
         raise HTTPException(503, "Email is temporarily unavailable")
-    if resp.status_code == 422:
+    if resp.status_code in (400, 422):
         raise HTTPException(422, "This email could not be sent")
     if resp.status_code == 429:
         raise HTTPException(429, "Too many emails, try again in a few minutes")
-    logger.error("Email provider failed (status %d)", resp.status_code)
+    logger.error("Email provider %s failed (status %d)", provider, resp.status_code)
     raise HTTPException(502, "Failed to send email")
 
 
@@ -125,8 +204,7 @@ async def send_owner_order_alert(order_id: str) -> None:
     failure it is cleared (with the error recorded) so a later verified
     webhook redelivery can retry.
     """
-    import os as _os
-    if _os.environ.get("VERCEL_ENV") in {"preview", "development"} or not _os.environ.get("EMERGENT_EMAIL_KEY"):
+    if os.environ.get("VERCEL_ENV") in {"preview", "development"} or not email_configured():
         return
     s = await get_settings()
     to = str((s.get("notifications") or {}).get("order_email") or "").strip()
