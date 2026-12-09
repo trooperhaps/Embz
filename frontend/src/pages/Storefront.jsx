@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Search } from "lucide-react";
 import { useStore } from "@/context/StoreContext";
-import { api } from "@/lib/api";
+import { api, mediaUrl, money } from "@/lib/api";
+import { Link } from "react-router-dom";
+import { categoriesOf, featuredProduct, filterProducts, groupByCategory, sortProducts } from "@/lib/shop";
 import { Header } from "@/components/store/Header";
 import { Hero } from "@/components/store/Hero";
 import { CartDrawer } from "@/components/store/CartDrawer";
 import { ProductCard } from "@/components/store/ProductCard";
-import { VaultEmpty } from "@/components/store/VaultEmpty";
 import { Marquee } from "@/components/store/Marquee";
 import { Footer } from "@/components/store/Footer";
 import { DropAlert } from "@/components/store/DropAlert";
@@ -62,19 +63,10 @@ export default function Storefront() {
     window.addEventListener("embz:catalog", load);
     return () => window.removeEventListener("embz:catalog", load);
   }, []);
-  const cats = useMemo(() => ["all", ...new Set((products || []).map((p) => p.category).filter(Boolean))], [products]);
-  const shown = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    const list = (products || []).filter((p) => (cat === "all" || p.category === cat)
-      && (!needle || [p.name, p.category, ...(p.tags || [])].join(" ").toLowerCase().includes(needle)));
-    const by = {
-      "price-asc": (a, b) => a.price_cents - b.price_cents,
-      "price-desc": (a, b) => b.price_cents - a.price_cents,
-      name: (a, b) => a.name.localeCompare(b.name),
-      featured: (a, b) => Number(b.featured || false) - Number(a.featured || false),
-    }[sort];
-    return by ? [...list].sort(by) : list;
-  }, [products, cat, q, sort]);
+  const cats = useMemo(() => ["all", ...categoriesOf(products)], [products]);
+  const rails = useMemo(() => groupByCategory(products), [products]);
+  const featured = useMemo(() => featuredProduct(products), [products]);
+const shown = useMemo(() => sortProducts(filterProducts(products, { category: cat, query: q }), sort), [products, cat, q, sort]);
   const filtered = cat !== "all" || q.trim() !== "" || sort !== "featured";
   const clearFilters = () => { setCat("all"); setQ(""); setSort("featured"); };
 
@@ -88,6 +80,47 @@ export default function Storefront() {
       <Stage id="shop" testid="shop-section">
         <div className="mb-10 flex flex-col gap-6">
           <LevelHead title="Shop" sub="Clothing and pieces, made to order. Search, filter, bag one to clear the stage." />
+          {featured && (
+            <section aria-label="Featured drop" data-testid="featured-drop" className="relative overflow-hidden border border-[var(--line)] bg-[var(--card)]">
+              <div className="grid lg:grid-cols-2">
+                <div className="relative aspect-[4/3] lg:aspect-auto lg:min-h-[420px]">
+                  {featured.images?.[0] ? <img src={mediaUrl(featured.images[0])} alt={featured.name} fetchpriority="high" decoding="async" className="absolute inset-0 h-full w-full object-cover" /> : <div className="grid-lines absolute inset-0" />}
+                </div>
+                <div className="flex flex-col justify-center gap-4 p-6 sm:p-10">
+                  <p className="font-mono text-[11px] uppercase tracking-[0.3em] text-accent">// Featured drop{featured.category ? ` — ${featured.category}` : ""}</p>
+                  <h2 className="font-display text-4xl uppercase leading-[0.95] sm:text-6xl">{featured.name}</h2>
+                  <p className="font-mono text-xl" data-testid="featured-price">{money(featured.price_cents, settings?.commerce?.currency)}</p>
+                  <div className="flex flex-wrap gap-3">
+                    <Link to={`/product/${featured.id}`} data-testid="featured-cta" className="bg-accent px-6 py-3 font-heading text-sm font-black uppercase tracking-widest text-[#08080A] transition-opacity hover:opacity-85">Shop this piece</Link>
+                    <a href="#all-products" data-testid="featured-shop-all" className="border border-[var(--line)] px-6 py-3 font-mono text-[11px] font-bold uppercase tracking-widest transition-colors hover:border-white">Shop all</a>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+          {products !== null && products.length === 0 && (
+            <section aria-label="Drop alerts" data-testid="featured-empty" className="border border-dashed border-[var(--line)] p-6 text-center sm:p-10">
+              <h2 className="font-display text-3xl uppercase sm:text-5xl">The next drop is loading</h2>
+              <p className="mx-auto mt-3 max-w-md font-mono text-xs leading-relaxed text-[var(--muted-ink)]">No pieces are live yet. Join drop alerts below and we will email you when the shop opens — no spam, unsubscribe any time.</p>
+              <a href="#drop-alert" className="mt-5 inline-block bg-accent px-6 py-3 font-heading text-sm font-black uppercase tracking-widest text-[#08080A]">Get drop alerts</a>
+            </section>
+          )}
+          {rails.map(({ category, items }) => (
+            <section key={category} aria-label={`${category} rail`} data-testid={`category-rail-${category}`} className="mt-4">
+              <div className="mb-4 flex items-baseline justify-between gap-4">
+                <h2 className="font-display text-3xl uppercase sm:text-4xl">{category}</h2>
+                <p className="font-mono text-[11px] uppercase tracking-widest text-[var(--muted-ink)]">{items.length} pieces</p>
+              </div>
+              <div className="flex snap-x snap-mandatory gap-5 overflow-x-auto pb-4 motion-reduce:scroll-auto" role="list" aria-label={`${category} products`}>
+                {items.map((p, i) => (
+                  <div key={p.id} role="listitem" className="w-[78vw] max-w-[320px] shrink-0 snap-start sm:w-[300px]">
+                    <ProductCard p={p} index={i} />
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+          {products?.length > 0 && <h2 id="all-products" className="scroll-mt-28 font-display text-3xl uppercase sm:text-4xl">All products</h2>}
           {products?.length > 0 && (
             <div className="flex flex-col gap-4" data-testid="shop-controls">
               <div className="flex flex-wrap items-center gap-2">
@@ -125,9 +158,7 @@ export default function Storefront() {
         </div>
         {products === null ? (
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <div key={i} className="aspect-[3/4] animate-pulse bg-[var(--card)]" />)}</div>
-        ) : products.length === 0 ? (
-          <VaultEmpty />
-        ) : (
+        ) : products.length === 0 ? null : (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-12" data-testid="product-grid">
             {shown.map((p, i) => <ProductCard key={p.id} p={p} index={i} big={i === 0 && p.featured && shown.length > 2 && sort === "featured"} />)}
             {!shown.length && (
