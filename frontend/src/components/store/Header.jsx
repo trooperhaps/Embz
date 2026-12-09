@@ -18,7 +18,7 @@ export function Header() {
           </span>
         </Link>
         <nav className="flex items-center gap-6 font-mono text-xs uppercase tracking-[0.2em]">
-          <a href="/#shop" className="hidden text-[var(--ink2)] transition-colors hover:text-white sm:inline" data-testid="nav-shop-link">Shop</a>
+          <a href="/#shop" className="text-[var(--ink2)] transition-colors hover:text-white" data-testid="nav-shop-link" aria-label="Shop EMBZ clothing and products">Shop</a>
           <a href="/#manifesto" className="hidden text-[var(--ink2)] transition-colors hover:text-white sm:inline" data-testid="nav-manifesto-link">Manifesto</a>
           <a href="/#drop-alert" className="hidden text-[var(--ink2)] transition-colors hover:text-white md:inline" data-testid="nav-alerts-link">Drop Alerts</a>
           <motion.button whileTap={{ scale: 0.92 }} onClick={() => setCartOpen(true)} data-cursor="bag"

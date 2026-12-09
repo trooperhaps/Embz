@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 import time
 import uuid
@@ -141,12 +142,62 @@ async def detail(p: str, ext: str) -> dict:
          "cost_cents": 0} for v in vs if v.get("sku")]}
 
 
+CATEGORY_RULES = (
+    ("Blankets", ("blanket", "throw", "quilt", "duvet")),
+    ("Hoodies", ("hoodie", "hooded", "sweatshirt", "crewneck", "pullover")),
+    ("Tees", ("t-shirt", "tshirt", "tee", "shirt", "tank", "crop top")),
+    ("Accessories", ("cap", "hat", "beanie", "bag", "tote", "mug", "phone case", "poster", "sticker", "socks", "scarf")),
+)
+TAG_KEYWORDS = ("all-over print", "oversized", "drop-shoulder", "unisex", "graphic", "vintage",
+                "streetwear", "hoodie", "blanket", "t-shirt", "tee", "cap", "tote", "mug")
+
+
+def infer_category(name: str) -> str:
+    low = (name or "").lower()
+    for category, words in CATEGORY_RULES:
+        if any(re.search(rf"\b{re.escape(w)}\b", low) for w in words):
+            return category
+    return "Apparel"
+
+
+def infer_tags(name: str) -> list[str]:
+    low = (name or "").lower()
+    tags = [w.replace(" ", "-") for w in TAG_KEYWORDS if w in low]
+    return list(dict.fromkeys([*tags, "yoycol", "print-on-demand"]))
+
+
+def generic_description(name: str) -> str:
+    # Honest placeholder copy: no invented materials, fit or care claims.
+    # Operator edits before publishing (publish gate still applies).
+    return (f"{name} — an EMBZ print-on-demand piece, made to order when you buy it. "
+            "Check the size and colour options on this page before ordering; "
+            "production and delivery times are confirmed at checkout.")
+
+
+# Owner pricing decision (2026-12-09): tees A$49.95, hoodies A$89.95.
+# Other categories keep the markup-derived price but are flagged
+# needs_price so the operator reviews them before publishing.
+CATEGORY_PRICE_CENTS = {"Tees": 4995, "Hoodies": 8995}
+
+
+def category_price(name: str) -> tuple[str, int | None]:
+    category = infer_category(name)
+    return category, CATEGORY_PRICE_CENTS.get(category)
+
+
 def shape(prov: str, ext: str, d: dict, markup: float) -> dict:
     vs = d["variants"]
     sizes = list(dict.fromkeys(v["size"] for v in vs if v["size"]))
     colors = list({v["color"]: {"name": v["color"], "hex": v["hex"] or "#111111"} for v in vs if v["color"]}.values())
     retail = max([v["retail_cents"] for v in vs] or [0]) or round(max([v["cost_cents"] for v in vs] or [0]) * markup)
-    return {"needs_price": retail < 50, "images": list(dict.fromkeys(i for i in d["images"] if i))[:10], "sizes": sizes, "colors": colors, "price_cents": max(50, retail),
+    needs_price = retail < 50
+    if prov == "yoycol":
+        _, fixed = category_price(d.get("name") or "")
+        if fixed:
+            retail, needs_price = fixed, False
+        else:
+            needs_price = True  # unknown category: markup price needs operator review
+    return {"needs_price": needs_price, "images": list(dict.fromkeys(i for i in d["images"] if i))[:10], "sizes": sizes, "colors": colors, "price_cents": max(50, retail),
             "variant_map": {variant_key(v["size"], v["color"]): v["id"] for v in vs},
             "pod_variants": [{"id": v["id"], "size": v["size"], "color": v["color"], "cost_cents": v["cost_cents"]} for v in vs],
             "source": {"provider": prov, "external_id": ext, "synced_at": now_iso()}}
@@ -157,11 +208,20 @@ async def import_one(prov: str, ext: str, markup: float) -> str:
     s = shape(prov, ext, d, markup)
     existing = await db.products.find_one({"source.provider": prov, "source.external_id": ext, "status": {"$ne": "archived"}}, {"_id": 0})
     if existing:
-        await db.products.update_one({"id": existing["id"]}, {"$set": {k: s[k] for k in ("images", "variant_map", "pod_variants", "source")} | {"updated_at": now_iso()}})
+        # Resync refreshes supplier shape (images/variants/sizes/colours/stock
+        # shape) but never overwrites operator price, description, category,
+        # tags or status.
+        old_stock = existing.get("size_stock") or {}
+        size_stock = {z: int(old_stock.get(z, 999)) for z in s["sizes"]}
+        stock = sum(size_stock.values()) if size_stock else int(existing.get("stock") or 999)
+        await db.products.update_one({"id": existing["id"]}, {"$set": {k: s[k] for k in ("images", "variant_map", "pod_variants", "source", "sizes", "colors")} |
+                                     {"size_stock": size_stock, "stock": stock, "updated_at": now_iso()}})
         return existing["id"]
-    p = Product(name=d["name"] or "Untitled", price_cents=s["price_cents"], images=s["images"], sizes=s["sizes"], colors=s["colors"], supplier=prov,
+    name = d["name"] or "Untitled"
+    auto = {"description": generic_description(name), "category": infer_category(name), "tags": infer_tags(name)} if prov == "yoycol" else {}
+    p = Product(name=name, price_cents=s["price_cents"], images=s["images"], sizes=s["sizes"], colors=s["colors"], supplier=prov,
                 variant_map=s["variant_map"], status="draft", stock=999 if not s["sizes"] else 0,
-                size_stock={z: 999 for z in s["sizes"]})
+                size_stock={z: 999 for z in s["sizes"]}, **auto)
     p.id, p.created_at, p.updated_at = str(uuid.uuid4()), now_iso(), now_iso()
     normalize_stock(p)
     await db.products.insert_one(p.to_mongo() | {"pod_variants": s["pod_variants"], "source": s["source"], "needs_price": s["needs_price"]})
@@ -189,7 +249,7 @@ async def remote_products(prov: str):
 async def import_products(prov: str, body: dict):
     if prov not in API_PROVIDERS:
         raise HTTPException(400, "Unknown print store")
-    ids = [str(x) for x in body.get("external_ids") or []][:50]
+    ids = list(dict.fromkeys(str(x) for x in body.get("external_ids") or []))[:200]
     markup = (await get_settings())["commerce"].get("pod_markup", 2.5)
     sem = asyncio.Semaphore(4)
 
@@ -201,8 +261,13 @@ async def import_products(prov: str, body: dict):
                 return {"error": f"{ext}: {e.detail}"}
     res = await asyncio.gather(*[one(x) for x in ids])
     errors = [r["error"] for r in res if isinstance(r, dict)]
+    imported_ids = [r for r in res if isinstance(r, str)]
+    needs_price_review = 0
+    if imported_ids:
+        docs = await db.products.find({"id": {"$in": imported_ids}, "needs_price": True}, {"_id": 0, "id": 1}).to_list(200)
+        needs_price_review = len(docs)
     await db.activity.insert_one({"id": str(uuid.uuid4()), "actor": "admin", "at": now_iso(), "action": f"Imported {len(ids) - len(errors)} product(s) from {prov}"})
-    return {"imported": len(ids) - len(errors), "errors": errors}
+    return {"imported": len(ids) - len(errors), "errors": errors, "needs_price_review": needs_price_review}
 
 
 @admin.post("/resync/{pid}")
