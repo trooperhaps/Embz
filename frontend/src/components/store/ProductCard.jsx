@@ -87,12 +87,12 @@ export function ProductCard({ p, index, big }) {
           <button type="button" onClick={() => addToCart(p, sizes[0] || "", p.colors?.[0]?.name || "", 1)}
             aria-label={`Add ${p.name} to bag`} data-testid={`product-card-quick-add-${p.id}`}
             className="w-full bg-accent py-2.5 font-mono text-[11px] font-bold uppercase tracking-widest text-[#08080A] transition-opacity hover:opacity-85">
-            Add to bag — {money(p.price_cents, cur)}
+            View / Buy — {money(p.price_cents, cur)}
           </button>
         ) : (
           <Link to={`/product/${p.id}`} aria-label={`Choose size and colour for ${p.name}`} data-testid={`product-card-choose-${p.id}`}
-            className="block border border-[var(--line)] py-2.5 text-center font-mono text-[11px] font-bold uppercase tracking-widest transition-colors hover:border-[var(--accent)] hover:text-accent">
-            Choose size{sizes.length > 1 ? ` (${sizes.length} sizes)` : ""} — {money(p.price_cents, cur)}
+            className="block bg-accent py-2.5 text-center font-mono text-[11px] font-bold uppercase tracking-widest text-[#08080A] transition-opacity hover:opacity-85">
+            View / Buy{sizes.length > 1 ? ` · ${sizes.length} sizes` : ""} — {money(p.price_cents, cur)}
           </Link>
         )}
       </div>

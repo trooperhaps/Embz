@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useGame } from "@/context/GameContext";
+import { Link } from "react-router-dom";
 import { useStore } from "@/context/StoreContext";
 
 const BOOT = ["> INIT RENDER CORE ........ OK", "> HDR PIPELINE ............ 10-BIT", "> LOADING TEXTURES ........ STREET.PAK", "> SYNC DROP SERVER ........ ONLINE", "> PLAYER 1 READY"];
@@ -58,7 +59,10 @@ export function PressStart() {
             className="hdr-accent mt-14 font-display text-3xl uppercase tracking-[0.2em] text-accent sm:text-5xl" data-testid="press-start-button">
             ▶ Press start
           </motion.button>
-          <button onClick={dismiss} className="mt-6 border border-[var(--line)] px-5 py-2 font-mono text-xs uppercase tracking-widest text-[var(--ink2)] hover:border-white hover:text-white" data-testid="press-start-skip">
+          <Link to="/shop" onClick={dismiss} className="mt-6 bg-accent px-6 py-3 font-heading text-sm font-black uppercase tracking-widest text-[#08080A] hover:opacity-85" data-testid="press-start-shop">
+            Shop now — skip the game
+          </Link>
+          <button onClick={dismiss} className="mt-3 border border-[var(--line)] px-5 py-2 font-mono text-xs uppercase tracking-widest text-[var(--ink2)] hover:border-white hover:text-white" data-testid="press-start-skip">
             Skip to store
           </button>
           <p className="absolute bottom-6 font-mono text-[10px] uppercase tracking-[0.3em] text-[var(--muted-ink)]">Enter or Escape to continue · © {new Date().getFullYear()}</p>
