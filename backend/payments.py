@@ -307,15 +307,7 @@ async def payment_status(session_id: str):
     o = await db.orders.find_one({"session_id": session_id}, {"_id": 0})
     if not o:
         raise HTTPException(404, "Payment not found")
-    if o["payment_status"] in OPEN or o.get("payment_effects_complete") is False:
-        stripe_ready()
-        try:
-            sess = await run_in_threadpool(stripe.checkout.Session.retrieve, session_id)
-            if sess.payment_status in PAID:
-                await mark_paid(dict(sess))
-                o = await db.orders.find_one({"session_id": session_id}, {"_id": 0})
-        except stripe.StripeError:
-            pass
+    # Read-only polling: only a signature-verified webhook settles payment.
     return {"session_id": session_id, "status": o["status"], "payment_status": o["payment_status"], "number": o["number"],
             "track_token": o.get("track_token") if o["payment_status"] == "paid" else None,
             "total_cents": o["total_cents"], "currency": o["currency"],
