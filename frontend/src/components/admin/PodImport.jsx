@@ -12,36 +12,84 @@ function RemoteList({ prov, onDone }) {
   const [err, setErr] = useState("");
   const [sel, setSel] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(null);
+  const [errors, setErrors] = useState([]);
+  const [summary, setSummary] = useState("");
+  const load = () => adminApi.get(`/pod/${prov}/products`).then((r) => setRows(r.data)).catch((e) => setErr(errMsg(e)));
   useEffect(() => {
-    setRows(null); setErr(""); setSel([]);
-    adminApi.get(`/pod/${prov}/products`).then((r) => setRows(r.data)).catch((e) => setErr(errMsg(e)));
+    setRows(null); setErr(""); setSel([]); setErrors([]); setSummary(""); setProgress(null);
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prov]);
-  const go = async () => {
-    setBusy(true);
-    try {
-      const { data } = await adminApi.post(`/pod/${prov}/import`, { external_ids: sel });
-      toast.success(`${data.imported} product${data.imported === 1 ? "" : "s"} imported as drafts`);
-      data.errors.forEach((x) => toast.error(x));
-      onDone();
-    } catch (e) { toast.error(errMsg(e)); }
+  const go = async (ids) => {
+    const list = [...new Set(ids)].slice(0, 200);
+    if (!list.length) return;
+    setBusy(true); setErrors([]); setSummary("");
+    let imported = 0, review = 0;
+    const errs = [];
+    // Chunked so progress is real and a failure doesn't lose the whole run.
+    for (let i = 0; i < list.length; i += 20) {
+      const chunk = list.slice(i, i + 20);
+      setProgress({ done: i, total: list.length });
+      try {
+        const { data } = await adminApi.post(`/pod/${prov}/import`, { external_ids: chunk });
+        imported += data.imported || 0;
+        review += data.needs_price_review || 0;
+        errs.push(...(data.errors || []));
+      } catch (e) { errs.push(errMsg(e)); }
+    }
+    setProgress({ done: list.length, total: list.length });
+    setErrors(errs);
+    setSummary(`${imported} imported as drafts${review ? ` · ${review} need price review` : ""}${errs.length ? ` · ${errs.length} failed` : ""}`);
+    toast.success(`${imported} product${imported === 1 ? "" : "s"} imported as drafts`);
+    await load();
+    onDone();
     setBusy(false);
   };
   if (err) return <p className="border border-[var(--accent)]/50 p-4 font-mono text-xs text-accent" data-testid="pod-import-error">{err}</p>;
   if (!rows) return <Loader2 className="animate-spin" size={18} />;
   if (!rows.length) return <p className="font-mono text-xs text-[var(--muted-ink)]" data-testid="pod-import-empty">No designed products found in this store yet — design one there first.</p>;
+  const allIds = rows.map((r) => r.external_id);
+  const importedCount = rows.filter((r) => r.imported_id).length;
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Btn variant="ghost" onClick={() => setSel(sel.length === allIds.length ? [] : allIds)} disabled={busy} data-testid="pod-import-select-all">
+          {sel.length === allIds.length ? "Clear selection" : `Select all (${allIds.length})`}
+        </Btn>
+        <Btn onClick={() => go(allIds)} disabled={busy} data-testid="pod-import-all">
+          {busy && <Loader2 size={14} className="animate-spin" />} Import all {allIds.length} as drafts
+        </Btn>
+        <span className="font-mono text-[11px] uppercase tracking-widest text-[var(--muted-ink)]" data-testid="pod-import-counts">
+          {rows.length} in store · {importedCount} already imported · {sel.length} selected
+        </span>
+      </div>
+      {progress && (
+        <div data-testid="pod-import-progress" aria-live="polite">
+          <div className="h-2 border border-[var(--line)]"><div className="h-full bg-accent transition-all" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} /></div>
+          <p className="mt-1 font-mono text-[11px] uppercase tracking-widest text-[var(--muted-ink)]">Importing {progress.done}/{progress.total}</p>
+        </div>
+      )}
+      {summary && <p className="border border-[var(--line)] p-3 font-mono text-xs" data-testid="pod-import-summary">{summary}</p>}
+      {errors.length > 0 && (
+        <ul className="max-h-32 space-y-1 overflow-y-auto border border-[var(--accent)]/50 p-3 font-mono text-xs text-accent" data-testid="pod-import-errors">
+          {errors.map((x, i) => <li key={i}>{x}</li>)}
+        </ul>
+      )}
       <div className="grid max-h-[50vh] gap-2 overflow-y-auto sm:grid-cols-2" data-testid="pod-import-list">
         {rows.map((r) => (
           <label key={r.external_id} className={`flex cursor-pointer items-center gap-3 border p-2 font-mono text-xs ${sel.includes(r.external_id) ? "border-[var(--accent)]" : "border-[var(--line)]"}`} data-testid={`pod-remote-${r.external_id}`}>
-            <input type="checkbox" checked={sel.includes(r.external_id)} onChange={() => setSel((s) => (s.includes(r.external_id) ? s.filter((x) => x !== r.external_id) : [...s, r.external_id]))} className="accent-[var(--accent)]" />
+            <input type="checkbox" checked={sel.includes(r.external_id)} disabled={busy} aria-label={`Select ${r.name || r.external_id} for import`} onChange={() => setSel((s) => (s.includes(r.external_id) ? s.filter((x) => x !== r.external_id) : [...s, r.external_id]))} className="accent-[var(--accent)]" />
             {r.image ? <img src={r.image} alt="" className="h-12 w-12 object-cover" /> : <span className="h-12 w-12 bg-[var(--card)]" />}
             <span className="flex-1 truncate">{r.name}</span>
-            {r.imported_id && <span className="flex items-center gap-1 text-[var(--acid)]"><Check size={12} /> re-sync</span>}
+            {r.imported_id
+              ? <span className="flex shrink-0 items-center gap-1 bg-[var(--acid)] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#08080A]" data-testid={`pod-imported-badge-${r.external_id}`}><Check size={12} /> Imported</span>
+              : <span className="shrink-0 border border-[var(--line)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--muted-ink)]">New</span>}
           </label>
         ))}
       </div>
-      <Btn onClick={go} disabled={busy || !sel.length} data-testid="pod-import-confirm">{busy && <Loader2 size={14} className="animate-spin" />} Import {sel.length}</Btn>
+      <Btn onClick={() => go(sel)} disabled={busy || !sel.length} data-testid="pod-import-confirm">{busy && <Loader2 size={14} className="animate-spin" />} Import selected {sel.length}</Btn>
+      <p className="font-mono text-[11px] text-[var(--muted-ink)]">Imports land as drafts. Tees price at A$49.95 and hoodies at A$89.95; other categories are flagged for price review. Nothing publishes automatically.</p>
     </div>
   );
 }
