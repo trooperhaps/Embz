@@ -78,7 +78,7 @@ async def yoy(method: str, path: str, params: dict | None = None, body=None):
     return j.get("data")
 
 
-# ---------- Merchize (store-scoped bearer token) ----------
+# ---------- Merchize (store-scoped API key) ----------
 async def mz(method: str, path: str, params: dict | None = None, body=None):
     if not connected("merchize"):
         raise HTTPException(400, "Merchize is not connected yet — add your Merchize API URL and token")
@@ -88,7 +88,7 @@ async def mz(method: str, path: str, params: dict | None = None, body=None):
         raise HTTPException(503, "Configure a valid HTTPS Merchize API base URL")
     async with httpx.AsyncClient(timeout=30) as c:
         r = await c.request(method, base + path, params=params, json=body,
-                            headers={"Authorization": f"Bearer {os.environ['MERCHIZE_ACCESS_TOKEN']}", "Accept": "application/json"})
+                            headers={"x-api-key": os.environ["MERCHIZE_ACCESS_TOKEN"], "Accept": "application/json"})
     try:
         j = r.json()
     except ValueError:
