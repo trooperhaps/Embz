@@ -65,9 +65,12 @@ function BestOf({ picks }) {
               Best of <span className="text-accent">EMBZ</span>
             </h2>
           </div>
+          <div className="flex flex-wrap items-center gap-5">
+            <Link to="/edit" className="border-b border-current py-3 font-mono text-xs uppercase tracking-widest text-accent hover:text-white">Compare the edit ↗</Link>
           <Link to="/shop" className="group flex items-center gap-2 border-b border-current py-3 font-mono text-xs uppercase tracking-widest hover:text-accent">
             Shop all <ArrowUpRight aria-hidden="true" size={18} className="transition-transform group-hover:rotate-45" />
           </Link>
+          </div>
         </div>
         <ol className="flex snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain scroll-px-5 px-5 pb-5 sm:scroll-px-10 sm:px-10 lg:grid lg:grid-cols-4 lg:gap-6 lg:overflow-visible">
           {picks.map((p, i) => (

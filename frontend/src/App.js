@@ -9,6 +9,7 @@ import { FloatingShopButton } from "@/components/store/FloatingShopButton";
 import { track } from "@/lib/api";
 import Storefront from "@/pages/Storefront";
 
+const StreetEdit = lazy(() => import("@/pages/StreetEdit"));
 const ShopPage = lazy(() => import("@/pages/ShopPage"));
 const ProductPage = lazy(() => import("@/pages/ProductPage"));
 const PaymentSuccess = lazy(() => import("@/pages/PaymentResult").then((m) => ({ default: m.PaymentSuccess })));
@@ -77,6 +78,7 @@ function Shell() {
         <Suspense fallback={<p role="status" className="p-6 text-center font-mono">Loading EMBZ…</p>}>
           <Routes>
             <Route path="/" element={<Storefront />} />
+            <Route path="/edit" element={<StreetEdit />} />
             <Route path="/shop" element={<ShopPage />} />
             <Route path="/product/:id" element={<ProductPage />} />
             <Route path="/payment/success" element={<PaymentSuccess />} />
