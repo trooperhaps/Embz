@@ -48,12 +48,10 @@ function homePicks(products) {
   return picks;
 }
 
-function BestOf() {
-  const products = useProducts();
-  const picks = homePicks(products);
+function BestOf({ picks }) {
   if (!picks.length) return null;
   return (
-    <section aria-labelledby="best-of-title" data-testid="best-of-embz"
+    <section id="shop" aria-labelledby="best-of-title" data-testid="best-of-embz"
       className="relative border-y border-[var(--line)] py-12 sm:py-20">
       <div className="mx-auto max-w-[1680px]">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4 px-5 sm:px-10">
@@ -109,6 +107,7 @@ function Manifesto() {
 
 export default function Storefront() {
   const { settings } = useStore();
+  const picks = homePicks(useProducts());
   const game = settings?.motion?.game_mode !== false;
   return (
     <div data-testid="storefront-page">
@@ -116,7 +115,7 @@ export default function Storefront() {
       <CartDrawer />
       {game && <><PressStart /><ParticleField /><GameHUD /></>}
       <Hero />
-      <BestOf />
+      <BestOf picks={picks} />
       {game && <><LevelGate anchor="beat-lab" testid="level-gate-3" /><BeatLab />
         <LevelGate anchor="color-lab" testid="level-gate-4" /><ChromaLab />
         <LevelGate anchor="reflex-arcade" testid="level-gate-5" /><ReflexArcade />
@@ -127,7 +126,7 @@ export default function Storefront() {
       {game && <LevelGate anchor="drop-radar" testid="level-gate-8" />}
       <DropRadar />
       {game && <><LevelGate anchor="sound-vault" testid="level-gate-9" /><SoundVault />
-        <LevelGate anchor="atelier-specs" testid="level-gate-10" /><Blueprint />
+        <LevelGate anchor="atelier-specs" testid="level-gate-10" /><Blueprint products={picks} />
         <LevelGate anchor="drop-alert" testid="level-gate-11" /></>}
       <DropAlert />
       {game && <>{(settings?.game?.reward_enabled || settings?.rewards?.enabled) && <><LevelGate anchor="boss-reward" testid="level-gate-12" /><LootDecryptor /></>}
