@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useStore } from "@/context/StoreContext";
 
 const LABELS = { instagram: "Instagram", tiktok: "TikTok", x: "X", facebook: "Facebook", youtube: "YouTube", pinterest: "Pinterest",
@@ -6,6 +6,7 @@ const LABELS = { instagram: "Instagram", tiktok: "TikTok", x: "X", facebook: "Fa
 
 export function Footer() {
   const { settings } = useStore();
+  const home = useLocation().pathname === "/";
   if (!settings) return null;
   const socials = Object.entries(settings.social || {}).filter(([, v]) => v);
   return (
@@ -16,9 +17,15 @@ export function Footer() {
         </div>
         <div className="space-y-3 font-mono text-xs uppercase tracking-widest lg:col-span-3">
           <p className="text-accent">Follow</p>
-          {socials.length ? socials.map(([k, v]) => (
+          {socials.map(([k, v]) => (
             <a key={k} href={v} target="_blank" rel="noreferrer" className="block text-[var(--ink2)] transition-colors hover:text-white" data-testid={`footer-social-${k}`}>{LABELS[k] || k} ↗</a>
-          )) : <p className="text-[var(--muted-ink)]">Channels coming soon</p>}
+          ))}
+          {home ? (
+            <>
+              <a href="#drop-alert" className="block text-white hover:text-accent">Get drop alerts ↗</a>
+              <a href="#drop-radar" className="block text-white hover:text-accent">Explore drops ↗</a>
+            </>
+          ) : <Link to="/" className="block text-white hover:text-accent">Explore EMBZ ↗</Link>}
         </div>
         <div className="space-y-3 font-mono text-xs uppercase tracking-widest lg:col-span-3">
           <p className="text-accent">Info</p>

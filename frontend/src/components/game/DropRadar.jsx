@@ -46,7 +46,7 @@ export function DropRadar() {
       <div className="grid items-center gap-14 lg:grid-cols-12">
         <div className="lg:col-span-7">
           <LevelHead num="08" eyebrow={live ? "Drop is live" : drop ? "Incoming signal" : "Scanning"} title={drop ? drop.name : "Drop Radar"} color="var(--volt)"
-            sub={live ? "It's out. Go get it before it's gone." : drop ? `${drop.product_count} piece${drop.product_count === 1 ? "" : "s"} locked in the vault until launch.` : "No drop scheduled right now. Join the boss level below to hear first."} />
+            sub={live ? "It's out. Go get it before it's gone." : drop ? `${drop.product_count} piece${drop.product_count === 1 ? "" : "s"} in the preview. Join the list for launch news.` : "Explore the current collection or sign up for the next release."} />
           {drop?.status === "scheduled" && (
             <div className="mt-10 flex gap-2 sm:gap-3" data-testid="drop-radar-countdown" onMouseEnter={() => awardXP("radar", 250, "Signal locked")}>
               {parts.map((v, i) => (
@@ -57,10 +57,15 @@ export function DropRadar() {
               ))}
             </div>
           )}
-          {live && <a href="/shop" className="hdr-box mt-10 inline-block bg-[var(--volt)] px-8 py-4 font-heading text-sm font-black uppercase tracking-widest text-[#08080A]" data-testid="drop-radar-shop-link">Shop the drop</a>}
+          <a href="/shop" className="hdr-box mt-10 inline-block bg-[var(--volt)] px-8 py-4 font-heading text-sm font-black uppercase tracking-widest text-[#08080A]" data-testid="drop-radar-shop-link">{live ? "Shop the drop" : "Shop current collection"}</a>
+          {!live && <a href="#drop-alert" className="mt-4 inline-block px-4 py-4 font-mono text-xs uppercase tracking-widest text-volt hover:underline">Get drop alerts ↗</a>}
           {drop?.teaser_images?.length > 0 && (
-            <div className="mt-8 flex gap-2">
-              {drop.teaser_images.map((p) => <img key={p} src={mediaUrl(p)} alt="" className={`h-20 w-16 border border-[var(--line)] object-cover ${live ? "" : "blur-md grayscale"}`} />)}
+            <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {drop.teaser_images.map((p, i) => (
+                <a key={i} href={mediaUrl(p)} target="_blank" rel="noreferrer" className="group overflow-hidden border border-[var(--line)] hover:border-[var(--volt)]">
+                  <img src={mediaUrl(p)} loading="lazy" alt={`Open ${drop.name} preview ${i + 1} full size`} className="aspect-square w-full object-cover motion-safe:transition-transform group-hover:scale-105" />
+                </a>
+              ))}
             </div>
           )}
         </div>
