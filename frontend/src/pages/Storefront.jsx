@@ -1,3 +1,8 @@
+import { Link } from "react-router-dom";
+import { ArrowUpRight } from "lucide-react";
+import { ProductCard } from "@/components/store/ProductCard";
+import { useProducts } from "@/components/store/ShopSection";
+import { categoryOf, sortProducts } from "@/lib/shop";
 import { motion } from "framer-motion";
 import { useStore } from "@/context/StoreContext";
 import { Header } from "@/components/store/Header";
@@ -21,6 +26,65 @@ import { DropRadar } from "@/components/game/DropRadar";
 import { SoundVault } from "@/components/game/SoundVault";
 import { Blueprint } from "@/components/game/Blueprint";
 import { LootDecryptor } from "@/components/game/LootDecryptor";
+
+function homePicks(products) {
+  if (!Array.isArray(products)) return [];
+  const pool = sortProducts(products.filter(p =>
+    p?.id && p.images?.[0] && p.stock > 0 && p.active !== false && p.hidden !== true
+  ));
+  const picks = [];
+  const seen = new Set();
+  const categories = new Set();
+  for (const diverse of [true, false]) {
+    for (const p of pool) {
+      const category = categoryOf(p);
+      if (seen.has(p.id) || (diverse && !p.featured && categories.has(category))) continue;
+      picks.push(p);
+      seen.add(p.id);
+      categories.add(category);
+      if (picks.length === 4) return picks;
+    }
+  }
+  return picks;
+}
+
+function BestOf() {
+  const products = useProducts();
+  const picks = homePicks(products);
+  if (!picks.length) return null;
+  return (
+    <section aria-labelledby="best-of-title" data-testid="best-of-embz"
+      className="relative border-y border-[var(--line)] py-12 sm:py-20">
+      <div className="mx-auto max-w-[1680px]">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4 px-5 sm:px-10">
+          <div>
+            <p className="mb-3 flex items-center gap-3 font-mono text-[11px] uppercase tracking-[0.28em]">
+              <span aria-hidden="true" className="h-3 w-10 -skew-x-[24deg] bg-accent"
+                style={{ background: "repeating-linear-gradient(90deg, currentColor 0 6px, transparent 6px 10px)", color: "var(--accent)" }} />
+              The selection
+            </p>
+            <h2 id="best-of-title" className="font-display text-[clamp(2.6rem,8vw,8rem)] uppercase leading-none">
+              Best of <span className="text-accent">EMBZ</span>
+            </h2>
+          </div>
+          <Link to="/shop" className="group flex items-center gap-2 border-b border-current py-3 font-mono text-xs uppercase tracking-widest hover:text-accent">
+            Shop all <ArrowUpRight aria-hidden="true" size={18} className="transition-transform group-hover:rotate-45" />
+          </Link>
+        </div>
+        <ol className="flex snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain scroll-px-5 px-5 pb-5 sm:scroll-px-10 sm:px-10 lg:grid lg:grid-cols-4 lg:gap-6 lg:overflow-visible">
+          {picks.map((p, i) => (
+            <li key={p.id} className="min-w-0 flex-none snap-start basis-[82%] sm:basis-[44%]">
+              <div aria-hidden="true" className="mb-3 flex items-center gap-3 font-mono text-xs text-accent">
+                / 0{i + 1}<span className="h-px flex-1 bg-[var(--line)]" />
+              </div>
+              <ProductCard p={p} index={i} />
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  );
+}
 
 function Manifesto() {
   const { settings } = useStore();
@@ -52,6 +116,7 @@ export default function Storefront() {
       <CartDrawer />
       {game && <><PressStart /><ParticleField /><GameHUD /></>}
       <Hero />
+      <BestOf />
       {game && <><LevelGate anchor="beat-lab" testid="level-gate-3" /><BeatLab />
         <LevelGate anchor="color-lab" testid="level-gate-4" /><ChromaLab />
         <LevelGate anchor="reflex-arcade" testid="level-gate-5" /><ReflexArcade />
