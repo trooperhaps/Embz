@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight } from "lucide-react";
 import { useStore } from "@/context/StoreContext";
 import { Header } from "@/components/store/Header";
@@ -15,6 +15,10 @@ const edit = [
   ["99c00ebb-3474-452c-9d0d-cbbdb4d73f05", "Red Mask cap", "Start small. Take the Red Mask detail into a fit you already own."]
 ];
 
+const campaignPieces = {
+  tee: edit[0][0], hoodie: edit[1][0], singlet: edit[2][0], cap: edit[3][0]
+};
+
 function available(products) {
   return edit.map(([id, title, copy]) => ({
     p: products?.find(item => item.id === id && item.stock > 0 && item.images?.[0] && item.price_cents > 0),
@@ -26,10 +30,14 @@ const button = "inline-flex min-h-[48px] items-center justify-center gap-3 bg-ac
 export default function StreetEdit() {
   const products = useProducts();
   const { settings } = useStore();
+  const [params] = useSearchParams();
   const [choice, choose] = useState("");
+  const piece = params.get("piece");
+  const linkedPiece = Object.hasOwn(campaignPieces, piece) ? campaignPieces[piece] : "";
   const list = available(products);
-  const selected = list.find(item => item.p.id === choice) || list[0];
+  const selected = list.find(item => item.p.id === (choice || linkedPiece)) || list[0];
   const extra = list.find(item => item.p.id === (selected?.p.id === edit[3][0] ? edit[1][0] : edit[3][0]));
+  const missingCampaignPiece = Boolean(linkedPiece && Array.isArray(products) && !list.some(item => item.p.id === linkedPiece));
   const cur = settings?.commerce?.currency || "aud";
   const price = p => money(p.price_cents, cur);
   return <>
@@ -37,6 +45,7 @@ export default function StreetEdit() {
     <main className="mx-auto max-w-7xl px-5 pb-24 pt-28 sm:px-10">
       <p className="font-mono text-xs uppercase tracking-[.24em] text-accent">EMBZ / Street edit 01</p>
       <h1 className="my-5 font-display text-[clamp(3rem,8vw,7rem)] uppercase leading-none">One print or <span className="text-accent">head to toe?</span></h1>
+      {missingCampaignPiece && <p role="status" className="mb-5 border-l-2 border-accent pl-3">The piece from your link is unavailable. Explore the rest of the edit below.</p>}
       {!selected ? <p role="status" className="py-16">{products === null ? "Loading the edit…" : "These pieces are unavailable right now."} <Link to="/shop" className="underline">Browse the shop</Link></p> :
         <div className="grid items-start gap-6 lg:grid-cols-2 lg:gap-12">
           <div className="relative bg-[#121215]">
@@ -75,14 +84,14 @@ export default function StreetEdit() {
           <details className="border-b border-[var(--line)] py-4"><summary className="cursor-pointer font-bold">Can I buy just one piece?</summary><p className="mt-2">Yes. Each item has its own price. Choose your size and add only what you want.</p></details>
           <details className="border-b border-[var(--line)] py-4"><summary className="cursor-pointer font-bold">What about delivery and returns?</summary><p className="mt-2">Check <Link className="underline" to="/shipping">shipping</Link> and <Link className="underline" to="/returns">returns</Link> before ordering. Review the full total at checkout before paying.</p></details>
         </div>
-        <EditAlerts />
+        <EditAlerts sourceRef={params.get("via")} />
       </div>
     </main>
     <Footer />
   </>;
 }
 
-function EditAlerts() {
+function EditAlerts({ sourceRef }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   async function join(e) {
@@ -90,8 +99,7 @@ function EditAlerts() {
     if (busy) return;
     const form = e.currentTarget;
     const email = new FormData(form).get("email").trim();
-    const ref = new URLSearchParams(window.location.search).get("via");
-    const source = "edit01-" + (["story","reel","community"].includes(ref) ? ref : "direct");
+    const source = "edit01-" + (["story","reel","community","tiktok","shorts"].includes(sourceRef) ? sourceRef : "direct");
     setBusy(true);
     try {
       const { data } = await api.post("/subscribe", { email, source });
